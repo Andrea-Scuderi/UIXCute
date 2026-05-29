@@ -1,0 +1,255 @@
+import Foundation
+import SotoBedrockRuntime
+import SotoCore
+
+/// Wraps SotoBedrockRuntime's Converse API.
+/// Note: `BedrockRuntime.ConverseResponse` is the soto response type;
+/// `AgentTurnResult` is UIXCute's internal response wrapper.
+public final class BedrockAgentClient: Sendable {
+    private let bedrock: BedrockRuntime
+    private let awsClient: AWSClient
+    private let modelId: String
+
+    public init(model: BedrockModel, region: String?) {
+        let resolvedRegion = region
+            ?? ProcessInfo.processInfo.environment["AWS_REGION"]
+            ?? "us-east-1"
+        let awsRegion = Region(rawValue: resolvedRegion)
+        let client = AWSClient(credentialProvider: .default)
+        self.awsClient = client
+        self.bedrock = BedrockRuntime(client: client, region: awsRegion)
+        self.modelId = model.modelId
+    }
+
+    deinit {
+        try? awsClient.syncShutdown()
+    }
+
+    /// Send conversation history + tool definitions to Bedrock and return the parsed result.
+    public func converse(
+        system: String,
+        messages: [ConversationMessage],
+        tools: [ToolDefinition]
+    ) async throws -> AgentTurnResult {
+        let bedrockMessages = messages.map(\.toBedrockMessage)
+        let systemBlocks: [BedrockRuntime.SystemContentBlock] = [.text(system)]
+        let toolConfig = buildToolConfig(from: tools)
+
+        let input = BedrockRuntime.ConverseRequest(
+            messages: bedrockMessages,
+            modelId: modelId,
+            system: systemBlocks,
+            toolConfig: toolConfig
+        )
+
+        do {
+            let output = try await bedrock.converse(input)
+            return try parseResponse(output)
+        } catch let e as UIXCuteError {
+            throw e
+        } catch {
+            throw UIXCuteError.bedrockError(underlying: error)
+        }
+    }
+
+    // MARK: - Private helpers
+
+    private func buildToolConfig(from tools: [ToolDefinition]) -> BedrockRuntime.ToolConfiguration {
+        let bedrockTools: [BedrockRuntime.Tool] = tools.compactMap { tool in
+            guard let awsDoc = anyToAWSDocument(tool.inputSchema) else { return nil }
+            let schema = BedrockRuntime.ToolInputSchema(json: awsDoc)
+            let spec = BedrockRuntime.ToolSpecification(
+                description: tool.description,
+                inputSchema: schema,
+                name: tool.name
+            )
+            return .toolSpec(spec)
+        }
+        return BedrockRuntime.ToolConfiguration(tools: bedrockTools)
+    }
+
+    private func parseResponse(_ response: BedrockRuntime.ConverseResponse) throws -> AgentTurnResult {
+        guard let message = response.output.message else {
+            throw UIXCuteError.bedrockError(underlying: BedrockClientError.unexpectedOutputFormat)
+        }
+
+        var textParts: [String] = []
+        var toolCalls: [ToolCall] = []
+
+        for block in message.content {
+            switch block {
+            case .text(let t):
+                textParts.append(t)
+            case .toolUse(let tu):
+                let inputDict = awsDocumentToDictionary(tu.input) ?? [:]
+                toolCalls.append(ToolCall(id: tu.toolUseId, name: tu.name, input: inputDict))
+            default:
+                break
+            }
+        }
+
+        let stopReason: AgentStopReason
+        switch response.stopReason {
+        case .endTurn:     stopReason = .endTurn
+        case .toolUse:     stopReason = .toolUse
+        case .maxTokens:   stopReason = .maxTokens
+        default:           stopReason = .other
+        }
+
+        return AgentTurnResult(
+            text: textParts.joined(separator: "\n"),
+            toolCalls: toolCalls,
+            stopReason: stopReason
+        )
+    }
+
+    // MARK: - AWSDocument conversion
+
+    private func anyToAWSDocument(_ value: Any) -> AWSDocument? {
+        switch value {
+        case let s as String:
+            return .string(s)
+        case let b as Bool:
+            return .boolean(b)
+        case let i as Int:
+            return .integer(i)
+        case let d as Double:
+            return .double(d)
+        case let arr as [Any]:
+            let docs = arr.compactMap { anyToAWSDocument($0) }
+            return .array(docs)
+        case let dict as [String: Any]:
+            var result: [String: AWSDocument] = [:]
+            for (k, v) in dict {
+                if let doc = anyToAWSDocument(v) {
+                    result[k] = doc
+                }
+            }
+            return .map(result)
+        default:
+            return nil
+        }
+    }
+
+    private func awsDocumentToDictionary(_ doc: AWSDocument) -> [String: Any]? {
+        guard case .map(let map) = doc else { return nil }
+        var result: [String: Any] = [:]
+        for (k, v) in map {
+            result[k] = awsDocumentToAny(v)
+        }
+        return result
+    }
+
+    private func awsDocumentToAny(_ doc: AWSDocument) -> Any {
+        switch doc {
+        case .string(let s):  return s
+        case .integer(let i): return i
+        case .double(let d):  return d
+        case .boolean(let b): return b
+        case .null:           return NSNull()
+        case .array(let a):   return a.map { awsDocumentToAny($0) }
+        case .map(let m):
+            var result: [String: Any] = [:]
+            for (k, v) in m { result[k] = awsDocumentToAny(v) }
+            return result
+        }
+    }
+}
+
+// MARK: - UIXCute conversation types
+
+public struct ConversationMessage: Sendable {
+    public enum Role: Sendable { case user, assistant }
+    public let role: Role
+    public let content: [MessageContent]
+
+    public init(role: Role, content: [MessageContent]) {
+        self.role = role
+        self.content = content
+    }
+}
+
+/// Individual content block in a conversation turn.
+public enum MessageContent {
+    case text(String)
+    case toolResult(id: String, content: String, isError: Bool)
+    case toolUse(id: String, name: String, input: [String: Any])
+}
+
+extension MessageContent: @unchecked Sendable {}
+
+/// A tool call the model requested.
+public struct ToolCall {
+    public let id: String
+    public let name: String
+    public let input: [String: Any]
+}
+
+extension ToolCall: @unchecked Sendable {}
+
+/// Parsed result of a single Bedrock Converse turn.
+public struct AgentTurnResult: Sendable {
+    public let text: String
+    public let toolCalls: [ToolCall]
+    public let stopReason: AgentStopReason
+}
+
+public enum AgentStopReason: Sendable {
+    case endTurn, toolUse, maxTokens, other
+}
+
+enum BedrockClientError: Error {
+    case unexpectedOutputFormat
+}
+
+// MARK: - Conversion extensions
+
+private extension ConversationMessage {
+    var toBedrockMessage: BedrockRuntime.Message {
+        let role: BedrockRuntime.ConversationRole = self.role == .user ? .user : .assistant
+        let blocks = content.map(\.toContentBlock)
+        return BedrockRuntime.Message(content: blocks, role: role)
+    }
+}
+
+private extension MessageContent {
+    var toContentBlock: BedrockRuntime.ContentBlock {
+        switch self {
+        case .text(let t):
+            return .text(t)
+        case .toolResult(let id, let content, let isError):
+            let resultContent: [BedrockRuntime.ToolResultContentBlock] = [.text(content)]
+            let status: BedrockRuntime.ToolResultStatus = isError ? .error : .success
+            let block = BedrockRuntime.ToolResultBlock(
+                content: resultContent,
+                status: status,
+                toolUseId: id
+            )
+            return .toolResult(block)
+        case .toolUse(let id, let name, let input):
+            var docMap: [String: AWSDocument] = [:]
+            for (k, v) in input {
+                docMap[k] = anyToAWSDoc(v)
+            }
+            let block = BedrockRuntime.ToolUseBlock(
+                input: .map(docMap),
+                name: name,
+                toolUseId: id
+            )
+            return .toolUse(block)
+        }
+    }
+}
+
+private func anyToAWSDoc(_ value: Any) -> AWSDocument {
+    switch value {
+    case let s as String:  return .string(s)
+    case let b as Bool:    return .boolean(b)
+    case let i as Int:     return .integer(i)
+    case let d as Double:  return .double(d)
+    case let arr as [Any]: return .array(arr.map { anyToAWSDoc($0) })
+    case let dict as [String: Any]:
+        return .map(dict.mapValues { anyToAWSDoc($0) })
+    default: return .null
+    }
+}
