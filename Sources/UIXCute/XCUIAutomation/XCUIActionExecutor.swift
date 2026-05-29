@@ -90,6 +90,15 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
             case .screenshotAndAccessibilityTree:
                 tree = AccessibilityCapture.capture(from: app)
                 screenshot = ScreenshotCapture.captureBase64()
+            case .screenshotFallback:
+                let captured = AccessibilityCapture.capture(from: app)
+                if captured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    tree = nil
+                    screenshot = ScreenshotCapture.captureBase64()
+                } else {
+                    tree = captured
+                    screenshot = nil
+                }
             }
 
             return UIContext(accessibilityTree: tree, screenshotBase64: screenshot)

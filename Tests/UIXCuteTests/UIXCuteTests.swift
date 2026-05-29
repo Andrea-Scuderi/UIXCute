@@ -142,6 +142,37 @@ import Darwin
     }
 }
 
+// MARK: - screenshotFallback perception mode tests
+
+@Test func screenshotFallback_treePresent_contentBlocksHasTextOnly() {
+    // Simulates what XCUIActionExecutor produces when the accessibility tree is non-empty.
+    let ctx = UIContext(accessibilityTree: "<app><button id=\"login\"/></app>", screenshotBase64: nil)
+    let blocks = ctx.contentBlocks()
+    #expect(blocks.count == 1)
+    guard case .text(let t) = blocks[0] else {
+        Issue.record("Expected a single text block")
+        return
+    }
+    #expect(t.contains("login"))
+}
+
+@Test func screenshotFallback_treeEmpty_contentBlocksHasImageOnly() {
+    // Simulates what XCUIActionExecutor produces when the tree is empty and the screenshot is used.
+    let ctx = UIContext(accessibilityTree: nil, screenshotBase64: "iVBORw0KGgo=")
+    let blocks = ctx.contentBlocks()
+    #expect(blocks.count == 1)
+    guard case .image(let b64) = blocks[0] else {
+        Issue.record("Expected a single image block")
+        return
+    }
+    #expect(b64 == "iVBORw0KGgo=")
+}
+
+@Test func screenshotFallback_configurationRoundtrip() {
+    let config = UIXCuteConfiguration(perceptionMode: .screenshotFallback)
+    #expect(config.perceptionMode == .screenshotFallback)
+}
+
 // MARK: - droppingStaleScreenshots tests
 
 @Test func droppingStaleScreenshots_noImages_returnsHistoryUnchanged() {

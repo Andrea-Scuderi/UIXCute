@@ -127,8 +127,9 @@ let agent = UIXCuteAgent(app: app, configuration: config)
 | `.accessibilityTree` *(default)* | Element hierarchy as text | Low |
 | `.screenshotOnly` | PNG screenshot (latest only per request) | Medium |
 | `.screenshotAndAccessibilityTree` | Both (latest screenshot only per request) | High |
+| `.screenshotFallback` | Accessibility tree when available; screenshot only when the tree is empty | Low → Medium |
 
-Screenshot modes require a model with vision support — Claude 3 / 3.5 / 3.7 or Amazon Nova. Only the most recent screenshot is sent on each Bedrock request; earlier ones are replaced with a text placeholder to keep costs linear with step count.
+`.screenshotFallback` is the recommended mode for apps with a mix of standard and custom-rendered views — most screens are handled cheaply via the accessibility tree, and only screens where the tree is empty (canvas views, game scenes, WebViews) incur a screenshot. Screenshot modes require a model with vision support — Claude 3 / 3.5 / 3.7 or Amazon Nova. Only the most recent screenshot is sent on each Bedrock request; earlier ones are replaced with a text placeholder to keep costs linear with step count.
 
 #### Available models
 
@@ -162,7 +163,7 @@ do {
 - **Be specific about the end state**, not just the steps: *"verify the confirmation banner is visible"* is better than *"tap submit"*.
 - **One scenario per `run(goal:)` call** — the agent has full context of all its prior actions within that call.
 - **Use step-by-step mode** when you need guaranteed checkpoints between actions.
-- **Start with `.accessibilityTree`** (the default). Switch to `.screenshotAndAccessibilityTree` only if your UI relies on visual content the accessibility tree doesn't describe well (e.g. canvas-rendered views, custom drawing, image-heavy layouts). Screenshot cost is kept linear — only the latest image is sent per request.
+- **Start with `.accessibilityTree`** (the default). Use `.screenshotFallback` for apps with mixed standard and custom views — it uses the tree when available and falls back to a screenshot only when the tree is empty. Use `.screenshotAndAccessibilityTree` only when you always need both.
 - If the agent keeps getting lost, increase `maxSteps` or break the goal into multiple `step(_:)` calls.
 
 ## Architecture overview

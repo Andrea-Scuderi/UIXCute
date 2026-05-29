@@ -26,6 +26,7 @@ UIXCuteAgent (public, XCTest-only)
         │     └── .text(goal + accessibility tree)  +  .image(base64:) if screenshot present
         ├── trims stale screenshots via droppingStaleScreenshots(from:)
         │     └── keeps only the most recent .image block; replaces older ones with placeholder text
+        │         (.screenshotFallback: fallback decision made in XCUIActionExecutor, not here)
         ├── sends conversation + tool definitions to BedrockAgentClient
         ├── receives AgentTurnResult (text + []ToolCall)
         ├── dispatches each ToolCall to a UITool implementation
@@ -57,6 +58,7 @@ public enum MessageContent {
 - `.accessibilityTree` → `[.text("## Accessibility Tree\n...")]`
 - `.screenshotOnly` → `[.image(base64: ...)]`
 - `.screenshotAndAccessibilityTree` → `[.text("## Accessibility Tree\n..."), .image(base64: ...)]`
+- `.screenshotFallback` → `[.text("## Accessibility Tree\n...")]` when tree is non-empty, or `[.image(base64: ...)]` when tree is empty — decided in `XCUIActionExecutor.captureContext`, not in `contentBlocks()`
 
 `ToolExecutionResult.success` carries `[MessageContent]` (not a plain `String`), so `getContext` can return an image block alongside text. All other tools wrap their text in `[.text("...")]`.
 

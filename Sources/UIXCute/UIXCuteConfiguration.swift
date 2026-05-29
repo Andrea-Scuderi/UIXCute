@@ -8,6 +8,9 @@ public enum PerceptionMode: Sendable {
     case screenshotOnly
     /// Both accessibility tree and screenshot (highest fidelity, highest cost).
     case screenshotAndAccessibilityTree
+    /// Accessibility tree when available; screenshot only when the tree is empty.
+    /// Balances cost and fidelity for apps with custom or canvas-rendered views.
+    case screenshotFallback
 }
 
 public struct UIXCuteConfiguration: Sendable {
