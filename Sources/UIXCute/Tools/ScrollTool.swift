@@ -30,6 +30,6 @@ public struct ScrollTool: UITool {
         }
         let identifier = input["identifier"] as? String
         try await executor.scroll(direction: direction, identifier: identifier)
-        return .success("Scrolled \(dirStr) in \(identifier ?? "default scroll view")")
+        return .success([.text("Scrolled \(dirStr) in \(identifier ?? "default scroll view")")])
     }
 }

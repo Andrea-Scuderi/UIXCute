@@ -39,6 +39,6 @@ public struct WaitForElementTool: UITool {
         }
 
         let found = try await executor.waitForElement(identifier: identifier, label: label, timeout: timeout)
-        return .success(found ? "Element found." : "Element not found within \(timeout) seconds.")
+        return .success([.text(found ? "Element found." : "Element not found within \(timeout) seconds.")])
     }
 }

@@ -12,15 +12,23 @@ public struct UIContext: Sendable {
         self.screenshotBase64 = screenshotBase64
     }
 
-    /// Returns a text description suitable for inclusion in a Bedrock message.
+    /// Returns a text-only description (accessibility tree). Use `contentBlocks()` to include screenshots.
     public func textDescription() -> String {
-        var parts: [String] = []
+        guard let tree = accessibilityTree else {
+            return "(no UI context available)"
+        }
+        return "## Accessibility Tree\n\(tree)"
+    }
+
+    /// Returns the UI state as message content blocks, including an image block when a screenshot is present.
+    public func contentBlocks() -> [MessageContent] {
+        var blocks: [MessageContent] = []
         if let tree = accessibilityTree {
-            parts.append("## Accessibility Tree\n\(tree)")
+            blocks.append(.text("## Accessibility Tree\n\(tree)"))
         }
-        if screenshotBase64 != nil {
-            parts.append("## Screenshot\n(see image content block)")
+        if let b64 = screenshotBase64 {
+            blocks.append(.image(base64: b64))
         }
-        return parts.isEmpty ? "(no UI context available)" : parts.joined(separator: "\n\n")
+        return blocks.isEmpty ? [.text("(no UI context available)")] : blocks
     }
 }

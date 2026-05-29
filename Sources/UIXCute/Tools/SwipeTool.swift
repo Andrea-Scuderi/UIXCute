@@ -30,6 +30,6 @@ public struct SwipeTool: UITool {
         }
         let identifier = input["identifier"] as? String
         try await executor.swipe(direction: direction, identifier: identifier)
-        return .success("Swiped \(dirStr) on \(identifier ?? "screen")")
+        return .success([.text("Swiped \(dirStr) on \(identifier ?? "screen")")])
     }
 }

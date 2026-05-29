@@ -19,10 +19,13 @@ func testCheckout() async throws {
 Each call to `run(goal:)` or `step(_:)` enters an agentic loop:
 
 1. UIXCute captures the current UI state (accessibility tree and/or screenshot).
-2. It sends the state, the goal, and a set of available tools to the Bedrock model.
+2. It sends the state, the goal, and a set of available tools to the Bedrock model.  
+   Screenshots are delivered as native vision content blocks — the model sees the actual PNG image, not a text description.
 3. The model responds with tool calls — `tap`, `typeText`, `scroll`, etc.
 4. UIXCute executes those calls via XCUIAutomation and feeds the results back.
 5. The loop continues until the model calls `terminate(success:)` or a limit is hit.
+
+When screenshots are enabled, only the **most recent screenshot** is included in each Bedrock request. Older screenshots are replaced with a `[screenshot replaced by latest]` placeholder so the full action history is preserved without quadratic token growth.
 
 ## Requirements
 
@@ -122,8 +125,10 @@ let agent = UIXCuteAgent(app: app, configuration: config)
 | Mode | What the model sees | Token cost |
 |---|---|---|
 | `.accessibilityTree` *(default)* | Element hierarchy as text | Low |
-| `.screenshotOnly` | PNG screenshot | Medium |
-| `.screenshotAndAccessibilityTree` | Both | High |
+| `.screenshotOnly` | PNG screenshot (latest only per request) | Medium |
+| `.screenshotAndAccessibilityTree` | Both (latest screenshot only per request) | High |
+
+Screenshot modes require a model with vision support — Claude 3 / 3.5 / 3.7 or Amazon Nova. Only the most recent screenshot is sent on each Bedrock request; earlier ones are replaced with a text placeholder to keep costs linear with step count.
 
 #### Available models
 
@@ -157,7 +162,7 @@ do {
 - **Be specific about the end state**, not just the steps: *"verify the confirmation banner is visible"* is better than *"tap submit"*.
 - **One scenario per `run(goal:)` call** — the agent has full context of all its prior actions within that call.
 - **Use step-by-step mode** when you need guaranteed checkpoints between actions.
-- **Start with `.accessibilityTree`** (the default). Switch to `.screenshotAndAccessibilityTree` only if your UI relies on visual content the accessibility tree doesn't describe well.
+- **Start with `.accessibilityTree`** (the default). Switch to `.screenshotAndAccessibilityTree` only if your UI relies on visual content the accessibility tree doesn't describe well (e.g. canvas-rendered views, custom drawing, image-heavy layouts). Screenshot cost is kept linear — only the latest image is sent per request.
 - If the agent keeps getting lost, increase `maxSteps` or break the goal into multiple `step(_:)` calls.
 
 ## Architecture overview
@@ -175,4 +180,4 @@ UIXCuteAgent          ← public entry point (#if canImport(XCTest))
 
 ## License
 
-MIT
+Apache License 2.0

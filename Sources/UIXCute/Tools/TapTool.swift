@@ -35,6 +35,6 @@ public struct TapTool: UITool {
         }
 
         try await executor.tap(identifier: identifier, label: label, elementType: elementType)
-        return .success("Tapped element (identifier=\(identifier ?? "-"), label=\(label ?? "-"))")
+        return .success([.text("Tapped element (identifier=\(identifier ?? "-"), label=\(label ?? "-"))")])
     }
 }

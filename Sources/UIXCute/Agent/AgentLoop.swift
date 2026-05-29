@@ -55,7 +55,7 @@ actor AgentLoop {
         let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
         let userMessage = ConversationMessage(
             role: .user,
-            content: [.text("Goal: \(goal)\n\nCurrent UI state:\n\(context.textDescription())")]
+            content: userContent(header: "Goal: \(goal)\n\nCurrent UI state:", context: context)
         )
         history = [userMessage]
         try await loop()
@@ -66,7 +66,7 @@ actor AgentLoop {
         let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
         let userMessage = ConversationMessage(
             role: .user,
-            content: [.text("Instruction: \(instruction)\n\nCurrent UI state:\n\(context.textDescription())")]
+            content: userContent(header: "Instruction: \(instruction)\n\nCurrent UI state:", context: context)
         )
         history.append(userMessage)
         try await loop()
@@ -75,16 +75,16 @@ actor AgentLoop {
     /// Evaluate a boolean assertion against the current UI state.
     func assert(_ condition: String) async throws {
         let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
-        let userMessage = ConversationMessage(
-            role: .user,
-            content: [.text("""
+        let header = """
             Assert the following condition is true. \
             Call terminate(success: true) if it holds, or terminate(success: false, reason: <why it failed>) if it does not.
             Condition: \(condition)
 
             Current UI state:
-            \(context.textDescription())
-            """)]
+            """
+        let userMessage = ConversationMessage(
+            role: .user,
+            content: userContent(header: header, context: context)
         )
         history.append(userMessage)
         try await loop()
@@ -103,7 +103,7 @@ actor AgentLoop {
 
             let response: AgentTurnResult = try await client.converse(
                 system: systemPrompt,
-                messages: history,
+                messages: historyDroppingStaleScreenshots(),
                 tools: tools.values.map { $0.definition }
             )
 
@@ -132,8 +132,8 @@ actor AgentLoop {
                     } else {
                         throw UIXCuteError.agentTerminatedWithFailure(reason: reason)
                     }
-                case .success(let text):
-                    toolResultContents.append(.toolResult(id: call.id, content: text, isError: false))
+                case .success(let contents):
+                    toolResultContents.append(.toolResult(id: call.id, content: contents, isError: false))
                 }
             }
 
@@ -147,16 +147,76 @@ actor AgentLoop {
         throw UIXCuteError.maxStepsExceeded(steps: configuration.maxSteps)
     }
 
+    private func userContent(header: String, context: UIContext) -> [MessageContent] {
+        var textParts: [String] = [header]
+        if let tree = context.accessibilityTree {
+            textParts.append("## Accessibility Tree\n\(tree)")
+        } else if context.screenshotBase64 == nil {
+            textParts.append("(no UI context available)")
+        }
+        var blocks: [MessageContent] = [.text(textParts.joined(separator: "\n\n"))]
+        if let b64 = context.screenshotBase64 {
+            blocks.append(.image(base64: b64))
+        }
+        return blocks
+    }
+
+    private func historyDroppingStaleScreenshots() -> [ConversationMessage] {
+        droppingStaleScreenshots(from: history)
+    }
+
     private func executeToolCall(_ call: ToolCall) async throws -> ToolExecutionResult {
         guard let tool = tools[call.name] else {
-            return .success("Unknown tool '\(call.name)' — skipping.")
+            return .success([.text("Unknown tool '\(call.name)' — skipping.")])
         }
         do {
             return try await tool.execute(input: call.input, executor: executor)
         } catch let error as UIXCuteError {
             throw error
         } catch {
-            return .success("Tool '\(call.name)' error: \(error.localizedDescription)")
+            return .success([.text("Tool '\(call.name)' error: \(error.localizedDescription)")])
         }
+    }
+}
+
+// MARK: - Screenshot history trimming (free functions for testability)
+
+/// Returns `history` with all but the most recent `.image` block replaced by a text placeholder.
+/// Scans both top-level content blocks and blocks nested inside `.toolResult` entries.
+func droppingStaleScreenshots(from history: [ConversationMessage]) -> [ConversationMessage] {
+    let total = history.flatMap(\.content).reduce(0) { $0 + imageBlockCount(in: $1) }
+    guard total > 1 else { return history }
+    let toReplace = total - 1
+    var replaced = 0
+    return history.map { message in
+        ConversationMessage(
+            role: message.role,
+            content: message.content.map { replacingStaleImage(in: $0, toReplace: toReplace, replaced: &replaced) }
+        )
+    }
+}
+
+private func imageBlockCount(in block: MessageContent) -> Int {
+    switch block {
+    case .image:                          return 1
+    case .toolResult(_, let nested, _):  return nested.reduce(0) { $0 + imageBlockCount(in: $1) }
+    default:                              return 0
+    }
+}
+
+private func replacingStaleImage(in block: MessageContent, toReplace: Int, replaced: inout Int) -> MessageContent {
+    switch block {
+    case .image:
+        guard replaced < toReplace else { return block }
+        replaced += 1
+        return .text("[screenshot replaced by latest]")
+    case .toolResult(let id, let nested, let isError):
+        return .toolResult(
+            id: id,
+            content: nested.map { replacingStaleImage(in: $0, toReplace: toReplace, replaced: &replaced) },
+            isError: isError
+        )
+    default:
+        return block
     }
 }

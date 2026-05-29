@@ -18,6 +18,6 @@ public struct GetContextTool: UITool {
 
     public func execute(input: [String: Any], executor: any ActionExecutorProtocol) async throws -> ToolExecutionResult {
         let context = try await executor.captureContext(perceptionMode: perceptionMode)
-        return .success(context.textDescription())
+        return .success(context.contentBlocks())
     }
 }

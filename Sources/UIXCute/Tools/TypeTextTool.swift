@@ -39,6 +39,6 @@ public struct TypeTextTool: UITool {
         let clearFirst = (input["clearFirst"] as? Bool) ?? false
 
         try await executor.typeText(text, identifier: identifier, label: label, clearFirst: clearFirst)
-        return .success("Typed '\(text)' into field (identifier=\(identifier ?? "-"), label=\(label ?? "-"))")
+        return .success([.text("Typed '\(text)' into field (identifier=\(identifier ?? "-"), label=\(label ?? "-"))")])
     }
 }
