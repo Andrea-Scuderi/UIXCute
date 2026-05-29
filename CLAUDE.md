@@ -100,7 +100,7 @@ Two additional environment variables are read by `BedrockAgentClient.init`:
 | `BEDROCK_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model ID for inference |
 | `BEDROCK_API_KEY` | *(unset)* | API-key auth header (`x-api-key`); uses `.empty` credential provider + header middleware instead of the default credential chain |
 
-`BedrockAgentClient` also accepts `modelId: String?` as an init parameter; a non-nil value takes precedence over `BEDROCK_MODEL_ID`.
+Model resolution order: `UIXCuteConfiguration.modelId` (passed through `UIXCuteAgent`) → `BEDROCK_MODEL_ID` env var → `us.anthropic.claude-haiku-4-5-20251001-v1:0`. `BedrockAgentClient.init` also accepts `modelId: String?` directly when used outside `UIXCuteAgent`.
 
 ### Swift 6 / concurrency notes
 

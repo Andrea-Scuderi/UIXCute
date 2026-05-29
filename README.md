@@ -116,17 +116,18 @@ Step-by-step agents share conversation history across calls, so each step knows 
 
 ```swift
 let config = UIXCuteConfiguration(
-    region: "eu-west-1",                             // override AWS region
-    maxSteps: 60,                                    // max agent loop iterations
-    stepTimeout: 10,                                 // seconds per XCUI action
-    totalTimeout: 300,                               // total wall-clock budget
-    perceptionMode: .screenshotAndAccessibilityTree  // highest fidelity
+    modelId: "us.anthropic.claude-sonnet-4-5-20251001-v1:0", // override model
+    region: "eu-west-1",                                      // override AWS region
+    maxSteps: 60,                                             // max agent loop iterations
+    stepTimeout: 10,                                          // seconds per XCUI action
+    totalTimeout: 300,                                        // total wall-clock budget
+    perceptionMode: .screenshotAndAccessibilityTree           // highest fidelity
 )
 
 let agent = UIXCuteAgent(app: app, configuration: config)
 ```
 
-The Bedrock model is selected via the `BEDROCK_MODEL_ID` environment variable (set it in **Product › Scheme › Edit Scheme › Run › Environment Variables**). The default is `us.anthropic.claude-haiku-4-5-20251001-v1:0`.
+The model is resolved in this order: `UIXCuteConfiguration.modelId` → `BEDROCK_MODEL_ID` environment variable → `us.anthropic.claude-haiku-4-5-20251001-v1:0`.
 
 #### Perception modes
 
