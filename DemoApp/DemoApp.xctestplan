@@ -1,0 +1,51 @@
+{
+  "configurations" : [
+    {
+      "id" : "6876EF99-F542-4A97-A856-18EEBF2D3CB0",
+      "name" : "Test Scheme Action",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "environmentVariableEntries" : [
+      {
+        "key" : "BEDROCK_API_KEY",
+        "value" : "<YOUR KEY HERE>"
+      },
+      {
+        "key" : "BEDROCK_MODEL_ID",
+        "value" : "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+      },
+      {
+        "key" : "AWS_REGION",
+        "value" : "eu-west-2"
+      }
+    ],
+    "performanceAntipatternCheckerEnabled" : true,
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:DemoApp.xcodeproj",
+      "identifier" : "9DA4E6422FCA20F00052861C",
+      "name" : "DemoApp"
+    }
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:DemoApp.xcodeproj",
+        "identifier" : "9DA4E64F2FCA20F20052861C",
+        "name" : "DemoAppTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:DemoApp.xcodeproj",
+        "identifier" : "9DA4E6592FCA20F20052861C",
+        "name" : "DemoAppUITests"
+      }
+    }
+  ],
+  "version" : 1
+}

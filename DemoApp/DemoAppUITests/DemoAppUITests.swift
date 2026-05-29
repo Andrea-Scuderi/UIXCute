@@ -1,0 +1,143 @@
+import XCTest
+import UIXCute
+
+// ─── Setup ────────────────────────────────────────────────────────────────────
+// 1. Add UIXCute as a local package dependency to the DemoAppUITests target:
+//    File › Add Package Dependencies → select the local UIXCute package → add to DemoAppUITests.
+//
+// 2. Set the following environment variables on the Test action of this scheme:
+//    Product › Scheme › Edit Scheme → Test → Arguments → Environment Variables
+//
+//    BEDROCK_API_KEY          your-api-key        (required)
+//    BEDROCK_MODEL_ID         us.anthropic.claude-haiku-4-5-20251001-v1:0  (or omit for default)
+//    AWS_REGION               us-east-1           (or omit for default)
+//
+//    AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY are only needed when not using BEDROCK_API_KEY.
+// ─────────────────────────────────────────────────────────────────────────────
+
+@MainActor
+final class DemoAppUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        // Fail immediately with a clear message rather than a cryptic Bedrock auth error.
+        let hasApiKey = ProcessInfo.processInfo.environment["BEDROCK_API_KEY"] != nil
+        try XCTSkipUnless(hasApiKey,
+            "Set BEDROCK_API_KEY" +
+            "in the Test scheme environment variables before running UIXCute tests.")
+    }
+
+    private func launchedApp() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launch()
+        return app
+    }
+
+    // Default configuration used across most tests.
+    private var defaultConfig: UIXCuteConfiguration {
+        UIXCuteConfiguration(perceptionMode: .screenshotFallback)
+    }
+
+    // MARK: - Login
+
+    func testLoginWithValidCredentials() async throws {
+        let app = launchedApp()
+        try await UIXCuteAgent(app: app, configuration: defaultConfig).run(goal: """
+            Log in using email "user@example.com" and password "password123".
+            Verify the Products screen is visible after login.
+        """)
+    }
+
+    func testLoginWithInvalidCredentials() async throws {
+        let app = launchedApp()
+        try await UIXCuteAgent(app: app, configuration: defaultConfig).run(goal: """
+            Attempt to log in with email "wrong@example.com" and password "bad".
+            Verify an error message is shown and the login screen is still visible.
+        """)
+    }
+
+    // MARK: - Products
+
+    func testBrowseAndAddProductToCart() async throws {
+        let app = launchedApp()
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
+        try await agent.step("Tap on the first product in the list")
+        try await agent.step("Tap the Add to Cart button")
+        try await agent.assert("The button now shows Added to Cart")
+    }
+
+    func testSearchProducts() async throws {
+        let app = launchedApp()
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
+        try await agent.step(#"Search for "keyboard" in the search bar"#)
+        try await agent.assert("Only keyboard-related products are shown in the list")
+    }
+
+    // MARK: - Cart & Checkout
+
+    func testAddMultipleItemsAndCheckCart() async throws {
+        let app = launchedApp()
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
+        try await agent.step("Tap on Wireless Headphones and add it to the cart, then go back")
+        try await agent.step("Tap on Bluetooth Speaker and add it to the cart, then go back")
+        try await agent.step("Navigate to the Cart tab")
+        try await agent.assert("The cart shows Wireless Headphones and Bluetooth Speaker with a correct total")
+    }
+
+    func testFullCheckoutFlow() async throws {
+        let app = launchedApp()
+        let agent = UIXCuteAgent(
+            app: app,
+            configuration: UIXCuteConfiguration(
+                maxSteps: 60,
+                totalTimeout: 240,
+                perceptionMode: .screenshotFallback
+            )
+        )
+        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
+        try await agent.step("Tap Wireless Headphones and add it to the cart, then go back")
+        try await agent.step("Navigate to the Cart tab")
+        try await agent.step("Tap Proceed to Checkout")
+        try await agent.step(#"Fill in Full Name "Alex Smith", Street Address "123 Main St", City "New York", and Card Number "4242424242424242""#)
+        try await agent.step("Tap Confirm Order")
+        try await agent.assert("An order confirmation alert is shown")
+    }
+
+    func testEmptyCartShowsPlaceholder() async throws {
+        let app = launchedApp()
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
+        try await agent.step("Navigate to the Cart tab")
+        try await agent.assert("The cart shows an empty state message")
+    }
+
+    // MARK: - Profile
+
+    func testProfileShowsUsername() async throws {
+        let app = launchedApp()
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
+        try await agent.step("Navigate to the Profile tab")
+        try await agent.assert("The profile screen shows the username Alex Smith")
+    }
+
+    func testSignOut() async throws {
+        let app = launchedApp()
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
+        try await agent.step("Navigate to the Profile tab")
+        try await agent.step("Tap Sign Out")
+        try await agent.assert("The login screen is shown")
+    }
+
+    // MARK: - Launch performance
+
+    @MainActor
+    func testLaunchPerformance() throws {
+        measure(metrics: [XCTApplicationLaunchMetric()]) {
+            XCUIApplication().launch()
+        }
+    }
+}
