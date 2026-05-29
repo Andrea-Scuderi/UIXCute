@@ -98,7 +98,7 @@ Two additional environment variables are read by `BedrockAgentClient.init`:
 | Variable | Default | Purpose |
 |---|---|---|
 | `BEDROCK_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model ID for inference |
-| `BEDROCK_API_KEY` | *(unset)* | API-key auth header (`x-api-key`); uses `.empty` credential provider + header middleware instead of the default credential chain |
+| `BEDROCK_API_KEY` | *(unset)* | Sets `Authorization: Bearer <key>` via `.empty` credential provider + header middleware; also enables `retryPolicy: .exponential()` |
 
 Model resolution order: `UIXCuteConfiguration.modelId` (passed through `UIXCuteAgent`) → `BEDROCK_MODEL_ID` env var → `us.anthropic.claude-haiku-4-5-20251001-v1:0`. `BedrockAgentClient.init` also accepts `modelId: String?` directly when used outside `UIXCuteAgent`.
 

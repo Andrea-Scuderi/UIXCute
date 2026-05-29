@@ -20,7 +20,10 @@ public final class BedrockAgentClient: Sendable {
         if let key = resolvedApiKey {
             client = AWSClient(
                 credentialProvider: .empty,
-                middleware: AWSEditHeadersMiddleware(.add(name: "x-api-key", value: key))
+                retryPolicy: .exponential(),
+                middleware: AWSEditHeadersMiddleware(
+                    .replace(name: "Authorization", value: "Bearer \(key)")
+                )
             )
         } else {
             client = AWSClient(credentialProvider: .default)

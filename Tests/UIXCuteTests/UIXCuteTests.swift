@@ -14,7 +14,7 @@ import Darwin
 @Test func bedrockClientUsesApiKeyWhenEnvVarIsSet() {
     setenv("BEDROCK_API_KEY", "test-bedrock-key", 1)
     defer { unsetenv("BEDROCK_API_KEY") }
-    // Exercises the `.empty` credential + `x-api-key` header path — must not crash.
+    // Exercises the `.empty` credential + `Authorization: Bearer` header path — must not crash.
     let client = BedrockAgentClient(region: nil)
     _ = client  // keep alive
 }

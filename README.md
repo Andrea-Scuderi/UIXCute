@@ -66,7 +66,7 @@ Two additional environment variables control SDK behaviour:
 | Variable | Default | Purpose |
 |---|---|---|
 | `BEDROCK_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model to use for inference |
-| `BEDROCK_API_KEY` | *(unset)* | API-key authentication header (`x-api-key`), used instead of AWS credential signing |
+| `BEDROCK_API_KEY` | *(unset)* | Sets `Authorization: Bearer <key>` on every request, used instead of AWS credential signing |
 
 The model defaults to `us.anthropic.claude-haiku-4-5-20251001-v1:0`. Override it by setting `BEDROCK_MODEL_ID` in your Xcode scheme. The region defaults to `us-east-1` and can be overridden via `AWS_REGION` or `UIXCuteConfiguration.region`.
 
