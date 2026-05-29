@@ -1,5 +1,23 @@
 import Testing
+import Darwin
 @testable import UIXCute
+
+// MARK: - BedrockAgentClient credential path tests
+
+@Test func bedrockClientUsesDefaultCredentialsWhenNoApiKey() {
+    unsetenv("BEDROCK_API_KEY")
+    // Exercises the `.default` credential provider path — must not crash.
+    let client = BedrockAgentClient(model: .claudeHaiku, region: nil)
+    _ = client  // keep alive
+}
+
+@Test func bedrockClientUsesApiKeyWhenEnvVarIsSet() {
+    setenv("BEDROCK_API_KEY", "test-bedrock-key", 1)
+    defer { unsetenv("BEDROCK_API_KEY") }
+    // Exercises the `.empty` credential + `x-api-key` header path — must not crash.
+    let client = BedrockAgentClient(model: .claudeHaiku, region: nil)
+    _ = client  // keep alive
+}
 
 // MARK: - Configuration tests
 

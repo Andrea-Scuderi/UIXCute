@@ -15,7 +15,16 @@ public final class BedrockAgentClient: Sendable {
             ?? ProcessInfo.processInfo.environment["AWS_REGION"]
             ?? "us-east-1"
         let awsRegion = Region(rawValue: resolvedRegion)
-        let client = AWSClient(credentialProvider: .default)
+        let resolvedApiKey = ProcessInfo.processInfo.environment["BEDROCK_API_KEY"]
+        let client: AWSClient
+        if let key = resolvedApiKey {
+            client = AWSClient(
+                credentialProvider: .empty,
+                middleware: AWSEditHeadersMiddleware(.add(name: "x-api-key", value: key))
+            )
+        } else {
+            client = AWSClient(credentialProvider: .default)
+        }
         self.awsClient = client
         self.bedrock = BedrockRuntime(client: client, region: awsRegion)
         self.modelId = model.modelId
