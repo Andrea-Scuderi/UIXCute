@@ -89,9 +89,18 @@ The Converse API uses these soto types (easy to get wrong):
 3. Register it in `AgentLoop.init` alongside the existing tools.
 4. Add the corresponding action to `ActionExecutorProtocol` and `XCUIActionExecutor`.
 
-### AWS credentials
+### AWS credentials and model selection
 
 The SDK uses soto's default credential chain at runtime: `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION` environment variables, then `~/.aws/credentials`, then IAM instance metadata. Set the env vars in the Xcode scheme for local development.
+
+Two additional environment variables are read by `BedrockAgentClient.init`:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BEDROCK_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model ID for inference |
+| `BEDROCK_API_KEY` | *(unset)* | API-key auth header (`x-api-key`); uses `.empty` credential provider + header middleware instead of the default credential chain |
+
+`BedrockAgentClient` also accepts `modelId: String?` as an init parameter; a non-nil value takes precedence over `BEDROCK_MODEL_ID`.
 
 ### Swift 6 / concurrency notes
 

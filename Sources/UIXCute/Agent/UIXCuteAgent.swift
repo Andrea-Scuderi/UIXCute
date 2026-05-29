@@ -26,10 +26,10 @@ public actor UIXCuteAgent {
     /// Create an agent for the given application.
     /// - Parameters:
     ///   - app: The `XCUIApplication` under test (must already be launched or will be launched externally).
-    ///   - configuration: Tuning parameters (model, timeouts, perception mode). Defaults to `.default`.
+    ///   - configuration: Tuning parameters (timeouts, perception mode). Defaults to `.default`. The Bedrock model is controlled via the `BEDROCK_MODEL_ID` environment variable.
     public init(app: XCUIApplication, configuration: UIXCuteConfiguration = .default) {
         let executor = XCUIActionExecutor(app: app, stepTimeout: configuration.stepTimeout)
-        let client = BedrockAgentClient(model: configuration.model, region: configuration.region)
+        let client = BedrockAgentClient(region: configuration.region)
         self.loop = AgentLoop(client: client, executor: executor, configuration: configuration)
     }
 

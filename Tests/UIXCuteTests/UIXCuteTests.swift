@@ -7,7 +7,7 @@ import Darwin
 @Test func bedrockClientUsesDefaultCredentialsWhenNoApiKey() {
     unsetenv("BEDROCK_API_KEY")
     // Exercises the `.default` credential provider path — must not crash.
-    let client = BedrockAgentClient(model: .claudeHaiku, region: nil)
+    let client = BedrockAgentClient(region: nil)
     _ = client  // keep alive
 }
 
@@ -15,7 +15,15 @@ import Darwin
     setenv("BEDROCK_API_KEY", "test-bedrock-key", 1)
     defer { unsetenv("BEDROCK_API_KEY") }
     // Exercises the `.empty` credential + `x-api-key` header path — must not crash.
-    let client = BedrockAgentClient(model: .claudeHaiku, region: nil)
+    let client = BedrockAgentClient(region: nil)
+    _ = client  // keep alive
+}
+
+@Test func bedrockClientUsesModelIdEnvVar() {
+    setenv("BEDROCK_MODEL_ID", "custom-model-id", 1)
+    defer { unsetenv("BEDROCK_MODEL_ID") }
+    // Exercises the BEDROCK_MODEL_ID env var path — must not crash.
+    let client = BedrockAgentClient(region: nil)
     _ = client  // keep alive
 }
 
@@ -30,7 +38,6 @@ import Darwin
 
 @Test func configurationIsOverridable() {
     let config = UIXCuteConfiguration(
-        model: .claudeSonnet35,
         region: "eu-west-1",
         maxSteps: 10,
         stepTimeout: 5,
@@ -39,15 +46,6 @@ import Darwin
     )
     #expect(config.maxSteps == 10)
     #expect(config.region == "eu-west-1")
-}
-
-// MARK: - BedrockModel tests
-
-@Test func bedrockModelIdsAreCorrect() {
-    #expect(BedrockModel.claudeHaiku.modelId == "anthropic.claude-3-haiku-20240307-v1:0")
-    #expect(BedrockModel.claudeSonnet35.modelId == "anthropic.claude-3-5-sonnet-20241022-v2:0")
-    #expect(BedrockModel.claudeOpus3.modelId == "anthropic.claude-3-opus-20240229-v1:0")
-    #expect(BedrockModel.custom("my-model-id").modelId == "my-model-id")
 }
 
 // MARK: - UIContext tests

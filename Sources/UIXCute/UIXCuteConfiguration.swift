@@ -14,8 +14,6 @@ public enum PerceptionMode: Sendable {
 }
 
 public struct UIXCuteConfiguration: Sendable {
-    /// Bedrock model used for inference.
-    public var model: BedrockModel
     /// AWS region override. `nil` defers to the `AWS_REGION` environment variable.
     public var region: String?
     /// Maximum number of LLM↔tool round-trips before the agent gives up.
@@ -28,14 +26,12 @@ public struct UIXCuteConfiguration: Sendable {
     public var perceptionMode: PerceptionMode
 
     public init(
-        model: BedrockModel = .claudeHaiku,
         region: String? = nil,
         maxSteps: Int = 40,
         stepTimeout: TimeInterval = 15,
         totalTimeout: TimeInterval = 180,
         perceptionMode: PerceptionMode = .accessibilityTree
     ) {
-        self.model = model
         self.region = region
         self.maxSteps = maxSteps
         self.stepTimeout = stepTimeout

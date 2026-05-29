@@ -61,7 +61,14 @@ UIXCute uses the standard AWS credential chain — no configuration code require
 | Credentials file | `~/.aws/credentials` with a `[default]` profile |
 | IAM role | Instance metadata — works automatically on EC2 or GitHub Actions with OIDC |
 
-The model defaults to **Claude 3 Haiku** (`us-east-1`). Change both via `UIXCuteConfiguration` if needed.
+Two additional environment variables control SDK behaviour:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BEDROCK_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model to use for inference |
+| `BEDROCK_API_KEY` | *(unset)* | API-key authentication header (`x-api-key`), used instead of AWS credential signing |
+
+The model defaults to `us.anthropic.claude-haiku-4-5-20251001-v1:0`. Override it by setting `BEDROCK_MODEL_ID` in your Xcode scheme. The region defaults to `us-east-1` and can be overridden via `AWS_REGION` or `UIXCuteConfiguration.region`.
 
 ## Usage
 
@@ -109,7 +116,6 @@ Step-by-step agents share conversation history across calls, so each step knows 
 
 ```swift
 let config = UIXCuteConfiguration(
-    model: .claudeSonnet35,                          // more capable model
     region: "eu-west-1",                             // override AWS region
     maxSteps: 60,                                    // max agent loop iterations
     stepTimeout: 10,                                 // seconds per XCUI action
@@ -120,6 +126,8 @@ let config = UIXCuteConfiguration(
 let agent = UIXCuteAgent(app: app, configuration: config)
 ```
 
+The Bedrock model is selected via the `BEDROCK_MODEL_ID` environment variable (set it in **Product › Scheme › Edit Scheme › Run › Environment Variables**). The default is `us.anthropic.claude-haiku-4-5-20251001-v1:0`.
+
 #### Perception modes
 
 | Mode | What the model sees | Token cost |
@@ -129,16 +137,19 @@ let agent = UIXCuteAgent(app: app, configuration: config)
 | `.screenshotAndAccessibilityTree` | Both (latest screenshot only per request) | High |
 | `.screenshotFallback` | Accessibility tree when available; screenshot only when the tree is empty | Low → Medium |
 
-`.screenshotFallback` is the recommended mode for apps with a mix of standard and custom-rendered views — most screens are handled cheaply via the accessibility tree, and only screens where the tree is empty (canvas views, game scenes, WebViews) incur a screenshot. Screenshot modes require a model with vision support — Claude 3 / 3.5 / 3.7 or Amazon Nova. Only the most recent screenshot is sent on each Bedrock request; earlier ones are replaced with a text placeholder to keep costs linear with step count.
+`.screenshotFallback` is the recommended mode for apps with a mix of standard and custom-rendered views — most screens are handled cheaply via the accessibility tree, and only screens where the tree is empty (canvas views, game scenes, WebViews) incur a screenshot. Only the most recent screenshot is sent on each Bedrock request; earlier ones are replaced with a text placeholder to keep costs linear with step count.
 
-#### Available models
+#### Model selection
 
-| Case | Bedrock model | Best for |
-|---|---|---|
-| `.claudeHaiku` *(default)* | `claude-3-haiku` | Fast, cost-effective flows |
-| `.claudeSonnet35` | `claude-3-5-sonnet` | Complex or visual-heavy flows |
-| `.claudeOpus3` | `claude-3-opus` | Longest, most ambiguous scenarios |
-| `.custom("model-id")` | Any Bedrock model ID | Bring your own |
+Set `BEDROCK_MODEL_ID` in your Xcode scheme to any Bedrock model ID. Recommended choices:
+
+| `BEDROCK_MODEL_ID` value | Best for |
+|---|---|
+| `us.anthropic.claude-haiku-4-5-20251001-v1:0` *(default)* | Fast, cost-effective flows |
+| `us.anthropic.claude-sonnet-4-5-20251001-v1:0` | Complex or visual-heavy flows |
+| `us.anthropic.claude-opus-4-5-20251001-v1:0` | Longest, most ambiguous scenarios |
+
+Screenshot-based perception modes (`.screenshotOnly`, `.screenshotAndAccessibilityTree`, `.screenshotFallback`) require a model with vision support — Claude 3+ and Amazon Nova models all qualify.
 
 ## Error handling
 

@@ -10,7 +10,7 @@ public final class BedrockAgentClient: Sendable {
     private let awsClient: AWSClient
     private let modelId: String
 
-    public init(model: BedrockModel, region: String?) {
+    public init(modelId: String? = nil, region: String?) {
         let resolvedRegion = region
             ?? ProcessInfo.processInfo.environment["AWS_REGION"]
             ?? "us-east-1"
@@ -27,7 +27,9 @@ public final class BedrockAgentClient: Sendable {
         }
         self.awsClient = client
         self.bedrock = BedrockRuntime(client: client, region: awsRegion)
-        self.modelId = model.modelId
+        self.modelId = modelId
+            ?? ProcessInfo.processInfo.environment["BEDROCK_MODEL_ID"]
+            ?? "us.anthropic.claude-haiku-4-5-20251001-v1:0"
     }
 
     deinit {
