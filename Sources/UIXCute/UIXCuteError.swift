@@ -1,0 +1,39 @@
+import Foundation
+
+public enum UIXCuteError: Error, Sendable {
+    /// The agent reached the configured `maxSteps` limit without terminating.
+    case maxStepsExceeded(steps: Int)
+    /// The call exceeded `totalTimeout`.
+    case timeout(TimeInterval)
+    /// A Bedrock API call failed.
+    case bedrockError(underlying: any Error)
+    /// An XCUIAutomation action failed.
+    case xcuiError(underlying: any Error)
+    /// An `assert(_:)` condition evaluated to false by the model.
+    case assertionFailed(reason: String)
+    /// The agent called `terminate(success: false, reason:)`.
+    case agentTerminatedWithFailure(reason: String)
+    /// A required parameter was missing from a tool call payload.
+    case malformedToolInput(tool: String, detail: String)
+}
+
+extension UIXCuteError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .maxStepsExceeded(let n):
+            return "UIXCute: agent exceeded \(n) steps without completing the goal."
+        case .timeout(let t):
+            return "UIXCute: timed out after \(t) seconds."
+        case .bedrockError(let err):
+            return "UIXCute: Bedrock error — \(err.localizedDescription)"
+        case .xcuiError(let err):
+            return "UIXCute: XCUIAutomation error — \(err.localizedDescription)"
+        case .assertionFailed(let reason):
+            return "UIXCute assertion failed: \(reason)"
+        case .agentTerminatedWithFailure(let reason):
+            return "UIXCute: agent reported failure — \(reason)"
+        case .malformedToolInput(let tool, let detail):
+            return "UIXCute: malformed input for tool '\(tool)' — \(detail)"
+        }
+    }
+}

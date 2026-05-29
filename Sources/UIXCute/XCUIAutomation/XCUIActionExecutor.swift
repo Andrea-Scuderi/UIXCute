@@ -1,0 +1,188 @@
+#if canImport(XCTest)
+import XCTest
+import Foundation
+
+/// Executes tool actions on a live XCUIApplication.
+/// All XCUI calls must happen on the MainActor (XCTest requirement).
+final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
+    private let app: XCUIApplication
+    private let stepTimeout: TimeInterval
+
+    init(app: XCUIApplication, stepTimeout: TimeInterval) {
+        self.app = app
+        self.stepTimeout = stepTimeout
+    }
+
+    // MARK: - ActionExecutorProtocol
+
+    func tap(identifier: String?, label: String?, elementType: String?) async throws {
+        try await MainActor.run {
+            let element = findElement(identifier: identifier, label: label, elementType: elementType)
+            guard element.waitForExistence(timeout: stepTimeout) else {
+                throw UIXCuteError.xcuiError(underlying: XCUIError.elementNotFound(identifier: identifier, label: label))
+            }
+            element.tap()
+        }
+    }
+
+    func typeText(_ text: String, identifier: String?, label: String?, clearFirst: Bool) async throws {
+        try await MainActor.run {
+            let element = findElement(identifier: identifier, label: label, elementType: "textField")
+            guard element.waitForExistence(timeout: stepTimeout) else {
+                throw UIXCuteError.xcuiError(underlying: XCUIError.elementNotFound(identifier: identifier, label: label))
+            }
+            element.tap()
+            if clearFirst {
+                element.clearText()
+            }
+            element.typeText(text)
+        }
+    }
+
+    func swipe(direction: SwipeDirection, identifier: String?) async throws {
+        await MainActor.run {
+            let target: XCUIElement = identifier.flatMap { resolveElement(identifier: $0) } ?? app
+            switch direction {
+            case .up:    target.swipeUp()
+            case .down:  target.swipeDown()
+            case .left:  target.swipeLeft()
+            case .right: target.swipeRight()
+            }
+        }
+    }
+
+    func scroll(direction: ScrollDirection, identifier: String?) async throws {
+        await MainActor.run {
+            let target: XCUIElement
+            if let id = identifier, let el = resolveElement(identifier: id) {
+                target = el
+            } else {
+                target = app.scrollViews.firstMatch
+            }
+            switch direction {
+            case .up:    target.swipeUp()
+            case .down:  target.swipeDown()
+            case .left:  target.swipeLeft()
+            case .right: target.swipeRight()
+            }
+        }
+    }
+
+    func waitForElement(identifier: String?, label: String?, timeout: TimeInterval) async throws -> Bool {
+        await MainActor.run {
+            let element = findElement(identifier: identifier, label: label, elementType: nil)
+            return element.waitForExistence(timeout: timeout)
+        }
+    }
+
+    func captureContext(perceptionMode: PerceptionMode) async throws -> UIContext {
+        await MainActor.run {
+            let tree: String?
+            let screenshot: String?
+
+            switch perceptionMode {
+            case .accessibilityTree:
+                tree = AccessibilityCapture.capture(from: app)
+                screenshot = nil
+            case .screenshotOnly:
+                tree = nil
+                screenshot = ScreenshotCapture.captureBase64()
+            case .screenshotAndAccessibilityTree:
+                tree = AccessibilityCapture.capture(from: app)
+                screenshot = ScreenshotCapture.captureBase64()
+            }
+
+            return UIContext(accessibilityTree: tree, screenshotBase64: screenshot)
+        }
+    }
+
+    // MARK: - Element resolution
+
+    @MainActor
+    private func findElement(identifier: String?, label: String?, elementType: String?) -> XCUIElement {
+        if let id = identifier {
+            // Try specific type first, fall back to any element
+            if let typeQuery = xcuiQuery(for: elementType) {
+                let el = typeQuery.matching(identifier: id).firstMatch
+                if el.exists { return el }
+            }
+            return app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        if let lbl = label {
+            if let typeQuery = xcuiQuery(for: elementType) {
+                let el = typeQuery[lbl]
+                if el.exists { return el }
+            }
+            return app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", lbl))
+                .firstMatch
+        }
+        // Type-only query
+        return xcuiQuery(for: elementType)?.firstMatch ?? app.descendants(matching: .any).firstMatch
+    }
+
+    @MainActor
+    private func resolveElement(identifier: String) -> XCUIElement? {
+        let el = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        return el.exists ? el : nil
+    }
+
+    @MainActor
+    private func xcuiQuery(for elementType: String?) -> XCUIElementQuery? {
+        guard let t = elementType?.lowercased() else { return nil }
+        switch t {
+        case "button":          return app.buttons
+        case "textfield":       return app.textFields
+        case "securetextfield": return app.secureTextFields
+        case "statictext":      return app.staticTexts
+        case "cell":            return app.cells
+        case "table":           return app.tables
+        case "collectionview":  return app.collectionViews
+        case "scrollview":      return app.scrollViews
+        case "link":            return app.links
+        case "image":           return app.images
+        case "switch":          return app.switches
+        case "slider":          return app.sliders
+        case "navigationbar":   return app.navigationBars
+        case "toolbar":         return app.toolbars
+        case "tabbar":          return app.tabBars
+        default:                return nil
+        }
+    }
+}
+
+// MARK: - XCUIElement helpers
+
+private extension XCUIElement {
+    /// Clears text field content by selecting all and deleting.
+    func clearText() {
+        guard let text = value as? String, !text.isEmpty else { return }
+        tap()
+        let selectAll = XCUIApplication().menuItems["Select All"]
+        if selectAll.waitForExistence(timeout: 2) {
+            selectAll.tap()
+            typeText(XCUIKeyboardKey.delete.rawValue)
+        } else {
+            // Fallback: triple-tap to select all
+            coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+            coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            typeText(XCUIKeyboardKey.delete.rawValue)
+        }
+    }
+}
+
+// MARK: - Error helpers
+
+enum XCUIError: Error {
+    case elementNotFound(identifier: String?, label: String?)
+}
+
+extension XCUIError: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .elementNotFound(let id, let label):
+            return "Element not found (identifier=\(id ?? "-"), label=\(label ?? "-"))"
+        }
+    }
+}
+#endif
