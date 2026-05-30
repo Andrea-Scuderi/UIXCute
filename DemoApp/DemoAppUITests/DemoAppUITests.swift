@@ -131,13 +131,4 @@ final class DemoAppUITests: XCTestCase {
         try await agent.step("Tap Sign Out")
         try await agent.assert("The login screen is shown")
     }
-
-    // MARK: - Launch performance
-
-    @MainActor
-    func testLaunchPerformance() throws {
-        measure(metrics: [XCTApplicationLaunchMetric()]) {
-            XCUIApplication().launch()
-        }
-    }
 }

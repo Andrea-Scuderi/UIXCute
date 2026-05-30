@@ -15,6 +15,80 @@ swift package resolve              # re-resolve dependencies
 
 UIXCute is a Swift Package SDK that enables **agentic UI testing** in Xcode. A natural-language prompt describes a test goal; the SDK drives XCUIAutomation through an AI agent loop backed by AWS Bedrock.
 
+### Folder structure
+
+```
+Sources/UIXCute/
+├── Agent/
+│   ├── AgentLoop.swift              # actor — agentic loop, XCTest-free
+│   └── UIXCuteAgent.swift           # public entry point, XCTest-only
+├── Bedrock/
+│   ├── AgentStopReason.swift        # enum mapping Bedrock stop reasons
+│   ├── AgentTurnResult.swift        # struct returned by BedrockClientProtocol.converse
+│   ├── BedrockAgentClient.swift     # concrete soto v7 implementation
+│   ├── BedrockClientError.swift     # Bedrock-specific error cases
+│   ├── BedrockClientProtocol.swift  # ISP boundary — injectable/mockable
+│   ├── ConversationMessage.swift    # role + [MessageContent], maps to Bedrock Message
+│   ├── MessageContent.swift         # content-block enum, maps to Bedrock ContentBlock
+│   └── ToolCall.swift               # tool invocation from model response
+├── Context/
+│   ├── AccessibilityCapture.swift   # XCTest-only — reads XCUI accessibility tree
+│   ├── ScreenshotCapture.swift      # XCTest-only — captures PNG screenshot
+│   └── UIContext.swift              # value type: accessibilityTree? + screenshotBase64?
+├── Tools/
+│   ├── ActionExecutorProtocol.swift # DIP boundary — all UI actions go through here
+│   ├── GetContextTool.swift         # tool: capture UI state and return to model
+│   ├── ScrollDirection.swift        # enum: up/down/left/right
+│   ├── ScrollTool.swift             # tool: scroll a container
+│   ├── SwipeDirection.swift         # enum: up/down/left/right
+│   ├── SwipeTool.swift              # tool: swipe gesture
+│   ├── TapTool.swift                # tool: tap an element
+│   ├── TerminateTool.swift          # tool: end the agent loop (success or failure)
+│   ├── ToolDefinition.swift         # name + description + JSON Schema for Bedrock
+│   ├── ToolExecutionResult.swift    # .success([MessageContent]) | .terminate(…)
+│   ├── TypeTextTool.swift           # tool: type text into a field
+│   ├── UITool.swift                 # protocol every tool conforms to (ISP)
+│   └── WaitForElementTool.swift     # tool: poll until element appears
+├── XCUIAutomation/
+│   ├── XCUIAccessibilityParser.swift  # XCTest-only — walks XCUI tree to text
+│   └── XCUIActionExecutor.swift       # XCTest-only — implements ActionExecutorProtocol
+├── PerceptionMode.swift             # enum: accessibilityTree / screenshotOnly / …
+├── UIXCute.swift                    # re-exports, public API surface
+├── UIXCuteConfiguration.swift       # value type: modelId, timeouts, perceptionMode
+└── UIXCuteError.swift               # public error enum
+
+Tests/UIXCuteTests/
+├── Agent/
+│   └── AgentLoopTests.swift
+├── Bedrock/
+│   └── BedrockAgentClientTests.swift
+├── Context/
+│   └── UIContextTests.swift
+├── Mocks/
+│   ├── MockActionExecutor.swift     # test double for ActionExecutorProtocol
+│   └── MockBedrockClient.swift      # test double for BedrockClientProtocol
+├── Tools/
+│   ├── SwipeToolTests.swift
+│   ├── TapToolTests.swift
+│   ├── TerminateToolTests.swift
+│   ├── TypeTextToolTests.swift
+│   └── WaitForElementToolTests.swift
+├── MockExecutorTests.swift
+└── UIXCuteConfigurationTests.swift
+```
+
+The test folder mirrors the source folder so each production file has an obvious test counterpart. Mock objects live in `Tests/UIXCuteTests/Mocks/` and are shared across test groups.
+
+### SOLID principles applied
+
+| Principle | Where |
+|---|---|
+| **S**ingle Responsibility | One type per file; each `UITool` handles exactly one gesture or action |
+| **O**pen/Closed | New tools are added by creating a new `UITool` conformance — `AgentLoop` and `ActionExecutorProtocol` are not modified |
+| **L**iskov Substitution | `MockActionExecutor` and `MockBedrockClient` are drop-in replacements in tests; `BedrockAgentClient` is swapped for `MockBedrockClient` without changing `AgentLoop` |
+| **I**nterface Segregation | `UITool` (tool execution), `ActionExecutorProtocol` (UI actions), and `BedrockClientProtocol` (LLM comms) are three narrow protocols — no fat interfaces |
+| **D**ependency Inversion | `AgentLoop` depends on `BedrockClientProtocol` and `ActionExecutorProtocol`, never on concrete types; concrete types flow in via `init` |
+
 ### Execution flow
 
 ```
@@ -39,7 +113,7 @@ UIXCuteAgent (public, XCTest-only)
 
 `AgentLoop`, all `UITool` implementations, and `BedrockAgentClient` **do not import XCTest**. They interact with the app exclusively through `ActionExecutorProtocol`. Only `UIXCuteAgent`, `XCUIActionExecutor`, `AccessibilityCapture`, and `ScreenshotCapture` are wrapped in `#if canImport(XCTest)`.
 
-This boundary means the agent logic is unit-testable without a device or simulator — use `MockActionExecutor` from the test target.
+This boundary means the agent logic is unit-testable without a device or simulator — use `MockActionExecutor` and `MockBedrockClient` from `Tests/UIXCuteTests/Mocks/`.
 
 ### MessageContent and screenshot pipeline
 
@@ -88,19 +162,23 @@ The Converse API uses these soto types (easy to get wrong):
    - Return `ToolExecutionResult.success([.text(...), .image(base64: ...)])` if the result includes a screenshot.
 3. Register it in `AgentLoop.init` alongside the existing tools.
 4. Add the corresponding action to `ActionExecutorProtocol` and `XCUIActionExecutor`.
+5. Add a test file at `Tests/UIXCuteTests/Tools/MyToolTests.swift`.
 
 ### AWS credentials and model selection
 
-The SDK uses soto's default credential chain at runtime: `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION` environment variables, then `~/.aws/credentials`, then IAM instance metadata. Set the env vars in the Xcode scheme for local development.
+**AWS credentials** — the SDK delegates to soto's default credential chain: `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` environment variables, then `~/.aws/credentials`, then IAM instance metadata. Set the env vars in the Xcode scheme for local development.
 
-Two additional environment variables are read by `BedrockAgentClient.init`:
+`BedrockAgentClient.init` reads these additional environment variables directly (not via the credential chain):
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `AWS_REGION` | `us-east-1` | AWS region for the Bedrock endpoint |
 | `BEDROCK_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model ID for inference |
 | `BEDROCK_API_KEY` | *(unset)* | Sets `Authorization: Bearer <key>` via `.empty` credential provider + header middleware; also enables `retryPolicy: .exponential()` |
 
-Model resolution order: `UIXCuteConfiguration.modelId` (passed through `UIXCuteAgent`) → `BEDROCK_MODEL_ID` env var → `us.anthropic.claude-haiku-4-5-20251001-v1:0`. `BedrockAgentClient.init` also accepts `modelId: String?` directly when used outside `UIXCuteAgent`.
+**Region resolution order:** `UIXCuteConfiguration.region` → `AWS_REGION` env var → `"us-east-1"`.
+
+**Model resolution order:** `UIXCuteConfiguration.modelId` (passed through `UIXCuteAgent`) → `BEDROCK_MODEL_ID` env var → `"us.anthropic.claude-haiku-4-5-20251001-v1:0"`. `BedrockAgentClient.init` also accepts `modelId: String?` and `region: String?` directly when used outside `UIXCuteAgent`.
 
 ### Swift 6 / concurrency notes
 

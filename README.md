@@ -1,4 +1,4 @@
-# UIXCute
+# UI XCute
 
 An SDK for **agentic UI testing** in Xcode. Describe what a test should accomplish in plain English — UIXCute drives your app using XCUIAutomation, powered by an AI agent running on AWS Bedrock.
 
@@ -39,7 +39,7 @@ In `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/andreascuderi/UIXCute", from: "1.0.0"),
+    .package(url: "https://github.com/andreascuderi/UIXCute", from: "1.0.0-alpha.1"),
 ],
 targets: [
     .testTarget(
@@ -69,6 +69,101 @@ Two additional environment variables control SDK behaviour:
 | `BEDROCK_API_KEY` | *(unset)* | Sets `Authorization: Bearer <key>` on every request, used instead of AWS credential signing |
 
 The model defaults to `us.anthropic.claude-haiku-4-5-20251001-v1:0`. Override it by setting `BEDROCK_MODEL_ID` in your Xcode scheme. The region defaults to `us-east-1` and can be overridden via `AWS_REGION` or `UIXCuteConfiguration.region`.
+
+### Why prefer `BEDROCK_API_KEY` over standard AWS credentials
+
+For local development and CI jobs that only call Bedrock, a `BEDROCK_API_KEY` is the simpler and safer option:
+
+| | `BEDROCK_API_KEY` | Standard AWS credentials |
+|---|---|---|
+| **Setup** | One variable, generate from the Bedrock console in seconds | Three variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`) + SigV4 signing |
+| **Scope** | Bedrock only (`bedrock:CallWithBearerToken`) | All services the IAM identity can access |
+| **Lifetime** | Short-term keys expire in ≤ 12 hours | Long-lived until explicitly rotated |
+| **Revocation** | Deactivate/delete from the Bedrock console, or deny `bedrock:CallWithBearerToken` via IAM policy | Must find the key ID in IAM and deactivate it there |
+
+**Two key types** are available:
+
+- **Short-term** (recommended for production) — tied to your IAM session, expires in ≤ 12 hours. Generate from the Bedrock console under **API keys › Short-term API keys**.
+- **Long-term** (exploration only) — configurable expiration, backed by a scoped IAM user. Generate via the console or with `aws iam create-service-specific-credential --service-name bedrock.amazonaws.com`.
+
+When to keep standard AWS credentials: if you already have an IAM role assumed automatically (EC2, ECS, GitHub Actions OIDC), the default credential chain picks it up with zero config. Prefer that path when the same identity also accesses other AWS services.
+
+## Setting environment variables via XCTestPlan
+
+An `.xctestplan` file is committed to source control alongside your test target and is the recommended way to share non-secret configuration (region, model ID) across the team and CI, without relying on each developer's local Xcode scheme.
+
+### Create or open the test plan
+
+1. In Xcode, choose **Product › Test Plan › New Test Plan** (or open an existing `.xctestplan` file).
+2. Select the test plan in the Project navigator, then open the **Configurations** tab.
+3. Under the configuration you want to edit, expand **Environment Variables** and add the keys you need.
+
+The `.xctestplan` file stores them in `configurations[].options.environmentVariableEntries`. Use it for non-secret configuration like `BEDROCK_MODEL_ID`:
+
+```json
+{
+  "configurations": [
+    {
+      "id": "YOUR-UUID",
+      "name": "UIXCute",
+      "options": {
+        "environmentVariableEntries": [
+          { "key": "BEDROCK_MODEL_ID", "value": "us.anthropic.claude-haiku-4-5-20251001-v1:0" }
+        ]
+      }
+    }
+  ],
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:MyApp.xcodeproj",
+        "identifier": "MyAppUITests",
+        "name": "MyAppUITests"
+      }
+    }
+  ],
+  "version": 1
+}
+```
+
+### Keep secrets out of the test plan
+
+**Do not put `BEDROCK_API_KEY` in the `.xctestplan` file** — it is committed to source control.
+
+Instead, inject it at runtime:
+
+**Xcode scheme (local development):** Add it in **Product › Scheme › Edit Scheme › Test › Environment Variables**. These are stored in `.xcscheme` files which are typically gitignored.
+
+**Local `.env` file:** Create a `.env` file in the repo root (add it to `.gitignore`) and source it before running `xcodebuild`:
+
+```sh
+# .env
+BEDROCK_API_KEY=your-key-here
+```
+
+```sh
+source .env && xcodebuild test \
+  -project DemoApp/DemoApp.xcodeproj \
+  -scheme DemoApp \
+  -testPlan DemoApp \
+  -only-testing DemoAppUITests \
+  -destination "platform=iOS Simulator,name=iPhone 17 Pro" \
+  -e BEDROCK_API_KEY="$BEDROCK_API_KEY"
+```
+
+**CI (GitHub Actions, Xcode Cloud, etc.):** Pass it on the `xcodebuild` command line with `-e`:
+
+```sh
+xcodebuild test \
+  -project DemoApp/DemoApp.xcodeproj \
+  -scheme DemoApp \
+  -testPlan DemoApp \
+  -only-testing DemoAppUITests \
+  -destination "platform=iOS Simulator,name=iPhone 17 Pro" \
+  -e BEDROCK_API_KEY="$BEDROCK_API_KEY"
+```
+
+Values supplied via `-e` override those defined in the test plan, so `BEDROCK_MODEL_ID` and `AWS_REGION` set in `DemoApp.xctestplan` are still used for keys that are not overridden.
 
 ## Usage
 
