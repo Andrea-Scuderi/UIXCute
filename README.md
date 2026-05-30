@@ -2,6 +2,8 @@
 
 An SDK for **agentic UI testing** in Xcode. Describe what a test should accomplish in plain English — UIXCute drives your app using XCUIAutomation, powered by an AI agent running on AWS Bedrock.
 
+[![Demo](https://img.youtube.com/vi/BvyyRCgq2CM/maxresdefault.jpg)](https://www.youtube.com/watch?v=BvyyRCgq2CM)
+
 ```swift
 func testCheckout() async throws {
     let app = XCUIApplication()
