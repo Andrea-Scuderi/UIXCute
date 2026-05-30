@@ -13,9 +13,19 @@ Guidelines:
 - If the goal cannot be achieved after exhausting reasonable attempts, call `terminate` with `success: false` and a clear reason.
 - For assertion tasks: evaluate the condition against the current UI context and call `terminate` immediately.
 
+Entering text:
+- To fill a `TextField` or `SecureTextField`, ALWAYS use `typeText` — never `tap`.
+  Pass the field's `identifier` (preferred) or `label` plus the `text` to type.
+  Example: typeText(identifier: "email_field", text: "user@example.com")
+  Example: typeText(identifier: "password_field", text: "secret123")
+- Use `tap` only for Buttons, Cells, Tabs, and other non-text interactive elements.
+
 Accessibility tree format:
   Each line shows: Element type, identifier (if any), label (if any), value (if any).
-  Example: Button, id="login_button", label="Log In"
+  Examples:
+    Button,          id="login_button",   label="Sign In"
+    TextField,       id="email_field",    placeholderValue="Email"
+    SecureTextField, id="password_field", placeholderValue="Password"
 """
 
 /// Core agentic loop — drives the conversation with Bedrock and dispatches tool calls.
@@ -107,14 +117,8 @@ actor AgentLoop {
                 tools: tools.values.map { $0.definition }
             )
 
-            // Append assistant turn to history
-            let assistantMessage = ConversationMessage(
-                role: .assistant,
-                content: response.toolCalls.map { call in
-                    .toolUse(id: call.id, name: call.name, input: call.input)
-                } + (response.text.isEmpty ? [] : [.text(response.text)])
-            )
-            history.append(assistantMessage)
+            // Append assistant turn to history using the original block order from Bedrock.
+            history.append(ConversationMessage(role: .assistant, content: response.content))
 
             if response.stopReason == .endTurn && response.toolCalls.isEmpty {
                 // Model finished without calling terminate — treat as implicit success
@@ -127,6 +131,9 @@ actor AgentLoop {
                 let result = try await executeToolCall(call)
                 switch result {
                 case .terminate(let success, let reason):
+                    let summary = success ? "Test terminated successfully." : "Test terminated: \(reason)"
+                    toolResultContents.append(.toolResult(id: call.id, content: [.text(summary)], isError: !success))
+                    history.append(ConversationMessage(role: .user, content: toolResultContents))
                     if success {
                         return
                     } else {

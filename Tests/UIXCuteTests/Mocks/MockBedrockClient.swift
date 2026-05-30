@@ -36,8 +36,13 @@ final class MockBedrockAgentClient: @unchecked Sendable {
         guard index < responses.count else { return nil }
         defer { index += 1 }
         let r = responses[index]
+        var content: [MessageContent] = []
+        if !r.text.isEmpty { content.append(.text(r.text)) }
+        for call in r.toolCalls {
+            content.append(.toolUse(id: call.id, name: call.name, input: call.input))
+        }
         return AgentTurnResult(
-            text: r.text,
+            content: content,
             toolCalls: r.toolCalls,
             stopReason: r.stopReason
         )

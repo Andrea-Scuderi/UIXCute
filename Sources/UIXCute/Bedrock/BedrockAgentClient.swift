@@ -87,16 +87,18 @@ public final class BedrockAgentClient: Sendable {
             throw UIXCuteError.bedrockError(underlying: BedrockClientError.unexpectedOutputFormat)
         }
 
-        var textParts: [String] = []
+        var content: [MessageContent] = []
         var toolCalls: [ToolCall] = []
 
         for block in message.content {
             switch block {
             case .text(let t):
-                textParts.append(t)
+                content.append(.text(t))
             case .toolUse(let tu):
                 let inputDict = awsDocumentToDictionary(tu.input) ?? [:]
-                toolCalls.append(ToolCall(id: tu.toolUseId, name: tu.name, input: inputDict))
+                let call = ToolCall(id: tu.toolUseId, name: tu.name, input: inputDict)
+                toolCalls.append(call)
+                content.append(.toolUse(id: tu.toolUseId, name: tu.name, input: inputDict))
             default:
                 break
             }
@@ -111,7 +113,7 @@ public final class BedrockAgentClient: Sendable {
         }
 
         return AgentTurnResult(
-            text: textParts.joined(separator: "\n"),
+            content: content,
             toolCalls: toolCalls,
             stopReason: stopReason
         )
@@ -205,7 +207,8 @@ extension ToolCall: @unchecked Sendable {}
 
 /// Parsed result of a single Bedrock Converse turn.
 public struct AgentTurnResult: Sendable {
-    public let text: String
+    /// Content blocks in the original order returned by Bedrock (text and tool_use blocks).
+    public let content: [MessageContent]
     public let toolCalls: [ToolCall]
     public let stopReason: AgentStopReason
 }
