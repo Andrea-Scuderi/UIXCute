@@ -2,7 +2,7 @@ import Foundation
 @testable import UIXCute
 
 /// A scripted Bedrock client that returns pre-configured responses without network calls.
-final class MockBedrockAgentClient: @unchecked Sendable {
+final class MockBedrockAgentClient: BedrockClientProtocol, @unchecked Sendable {
     struct ScriptedResponse {
         let toolCalls: [ToolCall]
         let text: String
@@ -32,8 +32,14 @@ final class MockBedrockAgentClient: @unchecked Sendable {
     private var index = 0
     var callCount: Int { index }
 
-    func nextResponse() -> AgentTurnResult? {
-        guard index < responses.count else { return nil }
+    func converse(
+        system: String,
+        messages: [ConversationMessage],
+        tools: [ToolDefinition]
+    ) async throws -> AgentTurnResult {
+        guard index < responses.count else {
+            throw UIXCuteError.maxStepsExceeded(steps: responses.count)
+        }
         defer { index += 1 }
         let r = responses[index]
         var content: [MessageContent] = []

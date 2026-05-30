@@ -31,14 +31,14 @@ Accessibility tree format:
 /// Core agentic loop — drives the conversation with Bedrock and dispatches tool calls.
 /// Does not depend on XCTest; the executor is injected via protocol.
 actor AgentLoop {
-    private let client: BedrockAgentClient
+    private let client: any BedrockClientProtocol
     private let executor: any ActionExecutorProtocol
     private let tools: [String: any UITool]
     private let configuration: UIXCuteConfiguration
     private var history: [ConversationMessage] = []
 
     init(
-        client: BedrockAgentClient,
+        client: any BedrockClientProtocol,
         executor: any ActionExecutorProtocol,
         configuration: UIXCuteConfiguration
     ) {

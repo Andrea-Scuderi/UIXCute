@@ -5,7 +5,7 @@ import SotoCore
 /// Wraps SotoBedrockRuntime's Converse API.
 /// Note: `BedrockRuntime.ConverseResponse` is the soto response type;
 /// `AgentTurnResult` is UIXCute's internal response wrapper.
-public final class BedrockAgentClient: Sendable {
+public final class BedrockAgentClient: BedrockClientProtocol {
     private let bedrock: BedrockRuntime
     private let awsClient: AWSClient
     private let modelId: String
@@ -39,7 +39,6 @@ public final class BedrockAgentClient: Sendable {
         try? awsClient.syncShutdown()
     }
 
-    /// Send conversation history + tool definitions to Bedrock and return the parsed result.
     public func converse(
         system: String,
         messages: [ConversationMessage],
@@ -169,122 +168,5 @@ public final class BedrockAgentClient: Sendable {
             for (k, v) in m { result[k] = awsDocumentToAny(v) }
             return result
         }
-    }
-}
-
-// MARK: - UIXCute conversation types
-
-public struct ConversationMessage: Sendable {
-    public enum Role: Sendable { case user, assistant }
-    public let role: Role
-    public let content: [MessageContent]
-
-    public init(role: Role, content: [MessageContent]) {
-        self.role = role
-        self.content = content
-    }
-}
-
-/// Individual content block in a conversation turn.
-public enum MessageContent {
-    case text(String)
-    /// Base64-encoded PNG image sent as a vision content block.
-    case image(base64: String)
-    case toolResult(id: String, content: [MessageContent], isError: Bool)
-    case toolUse(id: String, name: String, input: [String: Any])
-}
-
-extension MessageContent: @unchecked Sendable {}
-
-/// A tool call the model requested.
-public struct ToolCall {
-    public let id: String
-    public let name: String
-    public let input: [String: Any]
-}
-
-extension ToolCall: @unchecked Sendable {}
-
-/// Parsed result of a single Bedrock Converse turn.
-public struct AgentTurnResult: Sendable {
-    /// Content blocks in the original order returned by Bedrock (text and tool_use blocks).
-    public let content: [MessageContent]
-    public let toolCalls: [ToolCall]
-    public let stopReason: AgentStopReason
-}
-
-public enum AgentStopReason: Sendable {
-    case endTurn, toolUse, maxTokens, other
-}
-
-enum BedrockClientError: Error {
-    case unexpectedOutputFormat
-}
-
-// MARK: - Conversion extensions
-
-private extension ConversationMessage {
-    var toBedrockMessage: BedrockRuntime.Message {
-        let role: BedrockRuntime.ConversationRole = self.role == .user ? .user : .assistant
-        let blocks = content.map(\.toContentBlock)
-        return BedrockRuntime.Message(content: blocks, role: role)
-    }
-}
-
-private extension MessageContent {
-    var toContentBlock: BedrockRuntime.ContentBlock {
-        switch self {
-        case .text(let t):
-            return .text(t)
-        case .image(let b64):
-            let imageBlock = BedrockRuntime.ImageBlock(
-                format: .png,
-                source: .bytes(AWSBase64Data.base64(b64))
-            )
-            return .image(imageBlock)
-        case .toolResult(let id, let contents, let isError):
-            let resultContent: [BedrockRuntime.ToolResultContentBlock] = contents.compactMap { c in
-                switch c {
-                case .text(let t): return .text(t)
-                case .image(let b64):
-                    return .image(BedrockRuntime.ImageBlock(
-                        format: .png,
-                        source: .bytes(AWSBase64Data.base64(b64))
-                    ))
-                default: return nil
-                }
-            }
-            let status: BedrockRuntime.ToolResultStatus = isError ? .error : .success
-            let block = BedrockRuntime.ToolResultBlock(
-                content: resultContent,
-                status: status,
-                toolUseId: id
-            )
-            return .toolResult(block)
-        case .toolUse(let id, let name, let input):
-            var docMap: [String: AWSDocument] = [:]
-            for (k, v) in input {
-                docMap[k] = anyToAWSDoc(v)
-            }
-            let block = BedrockRuntime.ToolUseBlock(
-                input: .map(docMap),
-                name: name,
-                toolUseId: id
-            )
-            return .toolUse(block)
-        }
-    }
-}
-
-private func anyToAWSDoc(_ value: Any) -> AWSDocument {
-    switch value {
-    case let s as String:  return .string(s)
-    case let b as Bool:    return .boolean(b)
-    case let i as Int:     return .integer(i)
-    case let d as Double:  return .double(d)
-    case let arr as [Any]: return .array(arr.map { anyToAWSDoc($0) })
-    case let dict as [String: Any]:
-        return .map(dict.mapValues { anyToAWSDoc($0) })
-    default: return .null
     }
 }

@@ -9,11 +9,3 @@ public protocol ActionExecutorProtocol: Sendable {
     func waitForElement(identifier: String?, label: String?, timeout: TimeInterval) async throws -> Bool
     func captureContext(perceptionMode: PerceptionMode) async throws -> UIContext
 }
-
-public enum SwipeDirection: String, Sendable {
-    case up, down, left, right
-}
-
-public enum ScrollDirection: String, Sendable {
-    case up, down, left, right
-}
