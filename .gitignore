@@ -21,7 +21,7 @@ playground.xcworkspace
 .build/
 /Packages
 .swiftpm/configuration/registries.json
-.swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
+.swiftpm/xcode/
 
 # CocoaPods
 # Pods/

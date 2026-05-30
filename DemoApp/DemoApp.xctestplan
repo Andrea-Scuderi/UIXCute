@@ -11,12 +11,12 @@
   "defaultOptions" : {
     "environmentVariableEntries" : [
       {
-        "key" : "BEDROCK_API_KEY",
-        "value" : "<YOUR KEY HERE>"
-      },
-      {
         "key" : "BEDROCK_MODEL_ID",
         "value" : "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+      },
+      {
+        "key" : "BEDROCK_API_KEY",
+        "value" : "$(BEDROCK_API_KEY)"
       },
       {
         "key" : "AWS_REGION",

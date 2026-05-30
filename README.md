@@ -142,23 +142,25 @@ BEDROCK_API_KEY=your-key-here
 ```
 
 ```sh
-source .env && BEDROCK_API_KEY="$BEDROCK_API_KEY" xcodebuild test \
+source .env && xcodebuild test \
   -project DemoApp/DemoApp.xcodeproj \
   -scheme DemoApp \
   -testPlan DemoApp \
   -only-testing DemoAppUITests \
-  -destination "platform=iOS Simulator,name=iPhone 17 Pro"
+  -destination "platform=iOS Simulator,name=iPhone 17 Pro" \
+  BEDROCK_API_KEY=${BEDROCK_API_KEY}
 ```
 
 **CI (GitHub Actions, Xcode Cloud, etc.):** Pass it on the `xcodebuild` command line with `-e`:
 
 ```sh
-BEDROCK_API_KEY="$BEDROCK_API_KEY" xcodebuild test \
+xcodebuild test \
   -project DemoApp/DemoApp.xcodeproj \
   -scheme DemoApp \
   -testPlan DemoApp \
   -only-testing DemoAppUITests \
-  -destination "platform=iOS Simulator,name=iPhone 17 Pro"
+  -destination "platform=iOS Simulator,name=iPhone 17 Pro" \
+  BEDROCK_API_KEY=${BEDROCK_API_KEY}
 ```
 
 Values supplied via `-e` override those defined in the test plan, so `BEDROCK_MODEL_ID` and `AWS_REGION` set in `DemoApp.xctestplan` are still used for keys that are not overridden.
