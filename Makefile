@@ -14,7 +14,7 @@ endif
 ## Run DemoApp UI tests on the simulator.
 ## Override the destination with: make ui-test DESTINATION="platform=iOS Simulator,name=iPhone 17"
 ui-test:
-	BEDROCK_API_KEY="$(BEDROCK_API_KEY)" xcodebuild test \
+	@BEDROCK_API_KEY="$(BEDROCK_API_KEY)" xcodebuild test \
 	  -project $(PROJECT) \
 	  -scheme $(SCHEME) \
 	  -testPlan $(TEST_PLAN) \
