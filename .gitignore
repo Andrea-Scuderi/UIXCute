@@ -20,6 +20,7 @@ playground.xcworkspace
 # Swift Package Manager
 .build/
 /Packages
+Package.resolved
 .swiftpm/configuration/registries.json
 .swiftpm/xcode/
 

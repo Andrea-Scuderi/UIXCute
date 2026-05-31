@@ -41,7 +41,8 @@ final class DemoAppUITests: XCTestCase {
 
     func testLoginWithValidCredentials() async throws {
         let app = launchedApp()
-        try await UIXCuteAgent(app: app, configuration: defaultConfig).run(goal: """
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        try await run(agent, goal: """
             Log in using email "user@example.com" and password "password123".
             Verify the Products screen is visible after login.
         """)
@@ -49,7 +50,8 @@ final class DemoAppUITests: XCTestCase {
 
     func testLoginWithInvalidCredentials() async throws {
         let app = launchedApp()
-        try await UIXCuteAgent(app: app, configuration: defaultConfig).run(goal: """
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        try await run(agent, goal: """
             Attempt to log in with email "wrong@example.com" and password "bad".
             Verify an error message is shown and the login screen is still visible.
         """)
@@ -60,18 +62,18 @@ final class DemoAppUITests: XCTestCase {
     func testBrowseAndAddProductToCart() async throws {
         let app = launchedApp()
         let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
-        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
-        try await agent.step("Tap on the first product in the list")
-        try await agent.step("Tap the Add to Cart button")
-        try await agent.assert("The button now shows Added to Cart")
+        try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
+        try await step(agent, "Tap on the first product in the list")
+        try await step(agent, "Tap the Add to Cart button")
+        try await assert(agent, "The button now shows Added to Cart")
     }
 
     func testSearchProducts() async throws {
         let app = launchedApp()
         let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
-        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
-        try await agent.step(#"Search for "keyboard" in the search bar"#)
-        try await agent.assert("Only keyboard-related products are shown in the list")
+        try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
+        try await step(agent, #"Search for "keyboard" in the search bar"#)
+        try await assert(agent, "Only keyboard-related products are shown in the list")
     }
 
     // MARK: - Cart & Checkout
@@ -79,11 +81,11 @@ final class DemoAppUITests: XCTestCase {
     func testAddMultipleItemsAndCheckCart() async throws {
         let app = launchedApp()
         let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
-        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
-        try await agent.step("Tap on Wireless Headphones and add it to the cart, then go back")
-        try await agent.step("Tap on Bluetooth Speaker and add it to the cart, then go back")
-        try await agent.step("Navigate to the Cart tab")
-        try await agent.assert("The cart shows Wireless Headphones and Bluetooth Speaker with a correct total")
+        try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
+        try await step(agent, "Tap on Wireless Headphones and add it to the cart, then go back")
+        try await step(agent, "Tap on Bluetooth Speaker and add it to the cart, then go back")
+        try await step(agent, "Navigate to the Cart tab")
+        try await assert(agent, "The cart shows Wireless Headphones and Bluetooth Speaker with a correct total")
     }
 
     func testFullCheckoutFlow() async throws {
@@ -96,21 +98,21 @@ final class DemoAppUITests: XCTestCase {
                 perceptionMode: .screenshotFallback
             )
         )
-        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
-        try await agent.step("Tap Wireless Headphones and add it to the cart, then go back")
-        try await agent.step("Navigate to the Cart tab")
-        try await agent.step("Tap Proceed to Checkout")
-        try await agent.step(#"Fill in Full Name "Alex Smith", Street Address "123 Main St", City "New York", and Card Number "4242424242424242""#)
-        try await agent.step("Tap Confirm Order")
-        try await agent.assert("An order confirmation alert is shown")
+        try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
+        try await step(agent, "Tap Wireless Headphones and add it to the cart, then go back")
+        try await step(agent, "Navigate to the Cart tab")
+        try await step(agent, "Tap Proceed to Checkout")
+        try await step(agent, #"Fill in Full Name "Alex Smith", Street Address "123 Main St", City "New York", and Card Number "4242424242424242""#)
+        try await step(agent, "Tap Confirm Order")
+        try await assert(agent, "An order confirmation alert is shown")
     }
 
     func testEmptyCartShowsPlaceholder() async throws {
         let app = launchedApp()
         let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
-        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
-        try await agent.step("Navigate to the Cart tab")
-        try await agent.assert("The cart shows an empty state message")
+        try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
+        try await step(agent, "Navigate to the Cart tab")
+        try await assert(agent, "The cart shows an empty state message")
     }
 
     // MARK: - Profile
@@ -118,17 +120,91 @@ final class DemoAppUITests: XCTestCase {
     func testProfileShowsUsername() async throws {
         let app = launchedApp()
         let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
-        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
-        try await agent.step("Navigate to the Profile tab")
-        try await agent.assert("The profile screen shows the username Alex Smith")
+        try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
+        try await step(agent, "Navigate to the Profile tab")
+        try await assert(agent, "The profile screen shows the username Alex Smith")
     }
 
     func testSignOut() async throws {
         let app = launchedApp()
         let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
-        try await agent.step(#"Log in with email "user@example.com" and password "password123""#)
-        try await agent.step("Navigate to the Profile tab")
-        try await agent.step("Tap Sign Out")
-        try await agent.assert("The login screen is shown")
+        try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
+        try await step(agent, "Navigate to the Profile tab")
+        try await step(agent, "Tap Sign Out")
+        try await assert(agent, "The login screen is shown")
+    }
+
+    // MARK: - Agent helpers
+
+    private func run(_ agent: UIXCuteAgent, goal: String) async throws {
+        do {
+            let report = try await agent.run(goal: goal)
+            attachReport(report)
+        } catch {
+            if let report = await agent.lastExecutionReport { attachReport(report) }
+            throw error
+        }
+    }
+
+    private func step(_ agent: UIXCuteAgent, _ instruction: String) async throws {
+        do {
+            let report = try await agent.step(instruction)
+            attachReport(report)
+        } catch {
+            if let report = await agent.lastExecutionReport { attachReport(report) }
+            throw error
+        }
+    }
+
+    private func assert(_ agent: UIXCuteAgent, _ condition: String) async throws {
+        do {
+            let report = try await agent.assert(condition)
+            attachReport(report)
+        } catch {
+            if let report = await agent.lastExecutionReport { attachReport(report) }
+            throw error
+        }
+    }
+
+    // MARK: - Report formatting
+
+    private func attachReport(_ report: AgentExecutionReport) {
+        let text = formatReport(report)
+        print(text, separator: " ", terminator: "\n")
+        let attachment = XCTAttachment(string: text)
+        attachment.name = reportTitle(report)
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func reportTitle(_ report: AgentExecutionReport) -> String {
+        let prefix = report.goal.prefix(60).replacingOccurrences(of: "\n", with: " ")
+        switch report.outcome {
+        case .success: return "✓ \(prefix)"
+        case .failure: return "✗ \(prefix)"
+        }
+    }
+
+    private func formatReport(_ report: AgentExecutionReport) -> String {
+        let outcomeLabel: String
+        switch report.outcome {
+        case .success(let reason): outcomeLabel = "success — \(reason)"
+        case .failure(let reason): outcomeLabel = "failure — \(reason)"
+        }
+        var lines: [String] = [
+            "Goal:     \(report.goal.trimmingCharacters(in: .whitespacesAndNewlines))",
+            "Outcome:  \(outcomeLabel)",
+            "Duration: \(String(format: "%.2f", report.duration))s",
+            "Steps:    \(report.steps.count)",
+            "",
+        ]
+        for step in report.steps {
+            lines.append("[\(step.stepIndex)] \(step.toolName)")
+            for (key, value) in step.input.sorted(by: { $0.key < $1.key }) {
+                lines.append("    \(key): \(value)")
+            }
+            lines.append("    → \(step.resultSummary)")
+        }
+        return lines.joined(separator: "\n")
     }
 }

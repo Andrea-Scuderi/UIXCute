@@ -20,4 +20,3 @@ ui-test:
 	  -testPlan $(TEST_PLAN) \
 	  -only-testing DemoAppUITests \
 	  -destination "$(DESTINATION)"
-	  BEDROCK_API_KEY=$(BEDROCK_API_KEY)

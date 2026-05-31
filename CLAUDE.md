@@ -20,6 +20,7 @@ UIXCute is a Swift Package SDK that enables **agentic UI testing** in Xcode. A n
 ```
 Sources/UIXCute/
 ├── Agent/
+│   ├── AgentExecutionReport.swift   # ToolExecutionStep + AgentExecutionReport — QE audit trail
 │   ├── AgentLoop.swift              # actor — agentic loop, XCTest-free
 │   └── UIXCuteAgent.swift           # public entry point, XCTest-only
 ├── Bedrock/
@@ -59,6 +60,7 @@ Sources/UIXCute/
 
 Tests/UIXCuteTests/
 ├── Agent/
+│   ├── AgentExecutionReportTests.swift
 │   └── AgentLoopTests.swift
 ├── Bedrock/
 │   └── BedrockAgentClientTests.swift
@@ -108,6 +110,45 @@ UIXCuteAgent (public, XCTest-only)
         │           — may include .image(base64:) for getContext results
         └── loops until terminate tool is called or limits hit
 ```
+
+### Execution report
+
+`run(goal:)`, `step(_:)`, and `assert(_:)` are all `@discardableResult` and return `AgentExecutionReport`. The report is built by `AgentLoop` regardless of success or failure and stored in `AgentLoop.lastExecutionReport` (a `private(set)` actor property exposed via `UIXCuteAgent.lastExecutionReport`).
+
+```swift
+public struct ToolExecutionStep: @unchecked Sendable {
+    public let stepIndex: Int          // 0-based call order within a single run/step/assert
+    public let toolName: String        // e.g. "tap", "typeText", "(implicit success)"
+    public let input: [String: Any]    // raw input dict passed by the model
+    public let resultSummary: String   // text extracted from ToolExecutionResult
+}
+
+public struct AgentExecutionReport: Sendable {
+    public enum Outcome: Sendable {
+        case success(reason: String)
+        case failure(reason: String)
+    }
+    public let goal: String
+    public let steps: [ToolExecutionStep]
+    public let outcome: Outcome
+    public let duration: TimeInterval
+}
+```
+
+**How steps are collected** — `AgentLoop.loop()` appends a `ToolExecutionStep` immediately after every `executeToolCall` resolves (both `.success` and `.terminate` branches). The implicit-success path (endTurn without tool calls) appends a synthetic step with `toolName: "(implicit success)"`. Step counters reset at the start of each `run/step/assert` call.
+
+**Failure path** — `run/step/assert` each wrap `loop()` in `do/catch`. On throw, the partial `executionSteps` are used to build a `.failure` report, stored in `lastExecutionReport`, and the original error is re-thrown. This lets callers inspect the trace after catching:
+
+```swift
+do {
+    let report = try await agent.run(goal: "...")
+} catch {
+    let report = await agent.lastExecutionReport  // partial trace
+    throw error
+}
+```
+
+**`resultSummary` extraction** — for `.success([MessageContent])`, text blocks are `compactMap`ped and joined with `"\n"`. Image blocks are omitted from the summary (the full content is still sent to the model via `toolResultContents`).
 
 ### Key design boundary
 

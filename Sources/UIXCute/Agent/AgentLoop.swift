@@ -37,6 +37,11 @@ actor AgentLoop {
     private let configuration: UIXCuteConfiguration
     private var history: [ConversationMessage] = []
 
+    private var executionSteps: [ToolExecutionStep] = []
+    private var stepCounter: Int = 0
+    private var runStartTime: Date = Date()
+    private(set) var lastExecutionReport: AgentExecutionReport?
+
     init(
         client: any BedrockClientProtocol,
         executor: any ActionExecutorProtocol,
@@ -61,29 +66,35 @@ actor AgentLoop {
     }
 
     /// Run autonomously until the agent calls `terminate` or limits are hit.
-    func run(goal: String) async throws {
+    @discardableResult
+    func run(goal: String) async throws -> AgentExecutionReport {
+        resetTrace()
         let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
         let userMessage = ConversationMessage(
             role: .user,
             content: userContent(header: "Goal: \(goal)\n\nCurrent UI state:", context: context)
         )
         history = [userMessage]
-        try await loop()
+        return try await runLoop(goal: goal)
     }
 
     /// Execute a single user instruction (step-by-step mode).
-    func step(_ instruction: String) async throws {
+    @discardableResult
+    func step(_ instruction: String) async throws -> AgentExecutionReport {
+        resetTrace()
         let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
         let userMessage = ConversationMessage(
             role: .user,
             content: userContent(header: "Instruction: \(instruction)\n\nCurrent UI state:", context: context)
         )
         history.append(userMessage)
-        try await loop()
+        return try await runLoop(goal: instruction)
     }
 
     /// Evaluate a boolean assertion against the current UI state.
-    func assert(_ condition: String) async throws {
+    @discardableResult
+    func assert(_ condition: String) async throws -> AgentExecutionReport {
+        resetTrace()
         let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
         let header = """
             Assert the following condition is true. \
@@ -97,10 +108,46 @@ actor AgentLoop {
             content: userContent(header: header, context: context)
         )
         history.append(userMessage)
-        try await loop()
+        return try await runLoop(goal: condition)
     }
 
     // MARK: - Private
+
+    private func resetTrace() {
+        executionSteps = []
+        stepCounter = 0
+        runStartTime = Date()
+    }
+
+    private func runLoop(goal: String) async throws -> AgentExecutionReport {
+        do {
+            try await loop()
+            let report = buildReport(goal: goal, outcome: .success(reason: "Goal achieved"))
+            lastExecutionReport = report
+            return report
+        } catch {
+            let report = buildReport(goal: goal, outcome: .failure(reason: failureReason(from: error)))
+            lastExecutionReport = report
+            throw error
+        }
+    }
+
+    private func buildReport(goal: String, outcome: AgentExecutionReport.Outcome) -> AgentExecutionReport {
+        AgentExecutionReport(
+            goal: goal,
+            steps: executionSteps,
+            outcome: outcome,
+            duration: Date().timeIntervalSince(runStartTime)
+        )
+    }
+
+    private func failureReason(from error: Error) -> String {
+        switch error {
+        case UIXCuteError.agentTerminatedWithFailure(let reason): return reason
+        case UIXCuteError.assertionFailed(let reason): return reason
+        default: return error.localizedDescription
+        }
+    }
 
     private func loop() async throws {
         let deadline = Date().addingTimeInterval(configuration.totalTimeout)
@@ -122,6 +169,13 @@ actor AgentLoop {
 
             if response.stopReason == .endTurn && response.toolCalls.isEmpty {
                 // Model finished without calling terminate — treat as implicit success
+                executionSteps.append(ToolExecutionStep(
+                    stepIndex: stepCounter,
+                    toolName: "(implicit success)",
+                    input: [:],
+                    resultSummary: "Model ended turn without tool calls."
+                ))
+                stepCounter += 1
                 return
             }
 
@@ -129,6 +183,24 @@ actor AgentLoop {
             var toolResultContents: [MessageContent] = []
             for call in response.toolCalls {
                 let result = try await executeToolCall(call)
+
+                let resultSummary: String
+                switch result {
+                case .terminate(let success, let reason):
+                    resultSummary = success ? "Test terminated successfully." : "Test terminated: \(reason)"
+                case .success(let contents):
+                    resultSummary = contents.compactMap {
+                        if case .text(let s) = $0 { return s } else { return nil }
+                    }.joined(separator: "\n")
+                }
+                executionSteps.append(ToolExecutionStep(
+                    stepIndex: stepCounter,
+                    toolName: call.name,
+                    input: call.input,
+                    resultSummary: resultSummary
+                ))
+                stepCounter += 1
+
                 switch result {
                 case .terminate(let success, let reason):
                     let summary = success ? "Test terminated successfully." : "Test terminated: \(reason)"

@@ -8,7 +8,7 @@ import Foundation
 ///
 /// **Autonomous mode** — describe the full goal; the agent plans and executes all steps:
 /// ```swift
-/// try await UIXCuteAgent(app: app).run(goal: "Log in and verify the home screen.")
+/// let report = try await UIXCuteAgent(app: app).run(goal: "Log in and verify the home screen.")
 /// ```
 ///
 /// **Step-by-step mode** — drive the agent one instruction at a time:
@@ -17,6 +17,18 @@ import Foundation
 /// try await agent.step("Tap the Email field and type user@example.com")
 /// try await agent.step("Tap Log In")
 /// try await agent.assert("Home screen is visible")
+/// ```
+///
+/// **Reading the execution report** — inspect every tool the agent invoked:
+/// ```swift
+/// do {
+///     let report = try await agent.run(goal: "...")
+///     print(report.steps)
+/// } catch {
+///     let report = await agent.lastExecutionReport  // partial trace on failure
+///     print(report?.steps)
+///     throw error
+/// }
 /// ```
 ///
 /// - Note: UIXCuteAgent is an `actor` and is safe to use from async test functions.
@@ -33,35 +45,47 @@ public actor UIXCuteAgent {
         self.loop = AgentLoop(client: client, executor: executor, configuration: configuration)
     }
 
+    /// The execution report from the most recent `run`, `step`, or `assert` call.
+    ///
+    /// Always populated after a call completes — whether it succeeded or threw an error.
+    /// Use this in a `catch` block to inspect the partial trace when the agent fails.
+    public var lastExecutionReport: AgentExecutionReport? {
+        get async { await loop.lastExecutionReport }
+    }
+
     /// Run the agent autonomously until the goal is achieved or the configured limits are reached.
     ///
-    /// The agent captures the initial UI state, sends it to Bedrock, and iterates through tool
-    /// calls until it calls `terminate(success: true)`.
+    /// Returns an `AgentExecutionReport` listing every tool the agent called, in order.
     ///
     /// - Parameter goal: A natural language description of what to accomplish and verify.
+    /// - Returns: Full execution trace including all tool steps and outcome.
     /// - Throws: `UIXCuteError` on failure, timeout, or assertion mismatch.
-    public func run(goal: String) async throws {
+    @discardableResult
+    public func run(goal: String) async throws -> AgentExecutionReport {
         try await loop.run(goal: goal)
     }
 
     /// Execute one discrete natural language instruction.
     ///
-    /// Suitable for step-by-step tests where each action is explicit.
+    /// Returns an `AgentExecutionReport` for this instruction's execution trace.
     ///
     /// - Parameter instruction: A single action to perform, e.g. "Tap the Login button".
+    /// - Returns: Execution trace for this step.
     /// - Throws: `UIXCuteError` if the instruction cannot be completed.
-    public func step(_ instruction: String) async throws {
+    @discardableResult
+    public func step(_ instruction: String) async throws -> AgentExecutionReport {
         try await loop.step(instruction)
     }
 
     /// Verify that a condition is true in the current UI state.
     ///
-    /// The agent evaluates the condition against the live accessibility tree (and optional screenshot),
-    /// then calls `terminate`. If the condition is not met, throws `UIXCuteError.assertionFailed`.
+    /// Returns an `AgentExecutionReport` describing how the assertion was evaluated.
     ///
     /// - Parameter condition: A natural language condition to check, e.g. "The title shows Welcome".
+    /// - Returns: Execution trace for this assertion.
     /// - Throws: `UIXCuteError.assertionFailed` if the condition is not met.
-    public func assert(_ condition: String) async throws {
+    @discardableResult
+    public func assert(_ condition: String) async throws -> AgentExecutionReport {
         try await loop.assert(condition)
     }
 }

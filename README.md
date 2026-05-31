@@ -9,15 +9,18 @@ An SDK for **agentic UI testing** in Xcode. Describe what a test should accompli
 
 [![Demo](https://img.youtube.com/vi/BvyyRCgq2CM/maxresdefault.jpg)](https://www.youtube.com/watch?v=BvyyRCgq2CM)
 
+[Watch on YouTube →](https://www.youtube.com/watch?v=BvyyRCgq2CM)
+
 ```swift
 func testCheckout() async throws {
     let app = XCUIApplication()
     app.launch()
 
-    try await UIXCuteAgent(app: app).run(goal: """
+    let report = try await UIXCuteAgent(app: app).run(goal: """
         Add the first item to the cart, proceed to checkout,
         fill in the shipping address, and verify the order summary is shown.
     """)
+    // report.steps lists every tool the agent called, in order
 }
 ```
 
@@ -213,6 +216,66 @@ func testLoginStepByStep() async throws {
 ```
 
 Step-by-step agents share conversation history across calls, so each step knows what happened before.
+
+### Execution reports
+
+Every `run`, `step`, and `assert` call returns an `AgentExecutionReport` — a structured trace of every tool the agent invoked, in order. The return value is `@discardableResult`, so existing tests compile unchanged.
+
+```swift
+let report = try await agent.run(goal: "Log in and verify the home screen")
+
+print("Outcome: \(report.outcome)")   // .success(reason:) or .failure(reason:)
+print("Duration: \(report.duration)s")
+
+for step in report.steps {
+    print("[\(step.stepIndex)] \(step.toolName)")
+    print("    input:  \(step.input)")
+    print("    result: \(step.resultSummary)")
+}
+```
+
+Example output:
+
+```
+[0] tap
+    input:  ["label": "Email"]
+    result: Tapped element (label=Email)
+[1] typeText
+    input:  ["identifier": "email_field", "text": "user@example.com"]
+    result: Typed 'user@example.com' into field (identifier=email_field)
+[2] terminate
+    input:  ["success": true, "reason": "Home screen is visible"]
+    result: Test terminated successfully.
+```
+
+**On failure** the report is always available via `lastExecutionReport`, so you can inspect the partial trace even when the agent throws:
+
+```swift
+do {
+    let report = try await agent.run(goal: "...")
+    attachReport(report)
+} catch {
+    if let report = await agent.lastExecutionReport {
+        attachReport(report)  // partial trace up to the failure
+    }
+    throw error
+}
+```
+
+**Attaching to Xcode test results** — use `XCTAttachment` to surface reports in the Xcode test results viewer so QEs can audit every run without reading raw logs:
+
+```swift
+private func attachReport(_ report: AgentExecutionReport) {
+    let text = formatReport(report)
+    print(text)                                   // appears in the Xcode console
+    let attachment = XCTAttachment(string: text)
+    attachment.name = reportTitle(report)         // "✓ Log in and verify…" or "✗ …"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+}
+```
+
+See `DemoApp/DemoAppUITests/DemoAppUITests.swift` for a complete implementation of `attachReport`, `formatReport`, and `reportTitle` helpers, and wrapper methods that capture reports automatically for every `run`, `step`, and `assert` call.
 
 ### Configuration
 
