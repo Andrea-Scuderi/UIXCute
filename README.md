@@ -1,5 +1,10 @@
 # UI XCute
 
+[![CI](https://github.com/Andrea-Scuderi/UIXCute/actions/workflows/ci.yml/badge.svg)](https://github.com/Andrea-Scuderi/UIXCute/actions/workflows/ci.yml)
+[![Swift 6.3](https://img.shields.io/badge/Swift-6.3-orange?logo=swift&logoColor=white)](https://www.swift.org)
+[![Platform](https://img.shields.io/badge/platform-macOS%2015%2B-lightgrey)](https://github.com/Andrea-Scuderi/xcode-bedrock-bridge)
+
+
 An SDK for **agentic UI testing** in Xcode. Describe what a test should accomplish in plain English — UIXCute drives your app using XCUIAutomation, powered by an AI agent running on AWS Bedrock.
 
 [![Demo](https://img.youtube.com/vi/BvyyRCgq2CM/maxresdefault.jpg)](https://www.youtube.com/watch?v=BvyyRCgq2CM)
