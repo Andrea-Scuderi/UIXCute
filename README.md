@@ -1,7 +1,7 @@
 # UI XCute
 
 [![CI](https://github.com/Andrea-Scuderi/UIXCute/actions/workflows/ci.yml/badge.svg)](https://github.com/Andrea-Scuderi/UIXCute/actions/workflows/ci.yml)
-[![Swift 6.3](https://img.shields.io/badge/Swift-6.3-orange?logo=swift&logoColor=white)](https://www.swift.org)
+[![Swift 6.2](https://img.shields.io/badge/Swift-6.2-orange?logo=swift&logoColor=white)](https://www.swift.org)
 [![Platform](https://img.shields.io/badge/platform-macOS%2015%2B-lightgrey)](https://github.com/Andrea-Scuderi/xcode-bedrock-bridge)
 
 
@@ -36,7 +36,7 @@ When screenshots are enabled, only the **most recent screenshot** is included in
 
 ## Requirements
 
-- Xcode 16+ with Swift 6.3
+- Xcode 26+ with Swift 6.2
 - An AWS account with access to Amazon Bedrock and the Anthropic Claude model family enabled in your chosen region
 - Add UIXCute as a dependency to your **UI test target** (not the app target)
 
