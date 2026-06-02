@@ -30,8 +30,8 @@ Accessibility tree format:
 
 /// Core agentic loop — drives the conversation with Bedrock and dispatches tool calls.
 /// Does not depend on XCTest; the executor is injected via protocol.
-actor AgentLoop {
-    private let client: any BedrockClientProtocol
+actor AgentLoop: AgentLoopProtocol {
+    private let client: any LLMClientProtocol
     private let executor: any ActionExecutorProtocol
     private let tools: [String: any UITool]
     private let configuration: UIXCuteConfiguration
@@ -43,7 +43,7 @@ actor AgentLoop {
     private(set) var lastExecutionReport: AgentExecutionReport?
 
     init(
-        client: any BedrockClientProtocol,
+        client: any LLMClientProtocol,
         executor: any ActionExecutorProtocol,
         configuration: UIXCuteConfiguration
     ) {

@@ -5,7 +5,7 @@ import SotoCore
 /// Wraps SotoBedrockRuntime's Converse API.
 /// Note: `BedrockRuntime.ConverseResponse` is the soto response type;
 /// `AgentTurnResult` is UIXCute's internal response wrapper.
-public final class BedrockAgentClient: BedrockClientProtocol {
+public final class BedrockAgentClient: LLMClientProtocol {
     private let bedrock: BedrockRuntime
     private let awsClient: AWSClient
     private let modelId: String

@@ -2,7 +2,7 @@ import Foundation
 @testable import UIXCute
 
 /// A scripted Bedrock client that returns pre-configured responses without network calls.
-final class MockBedrockAgentClient: BedrockClientProtocol, @unchecked Sendable {
+final class MockBedrockAgentClient: LLMClientProtocol, @unchecked Sendable {
     struct ScriptedResponse {
         let toolCalls: [ToolCall]
         let text: String
