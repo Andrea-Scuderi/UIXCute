@@ -62,7 +62,11 @@ public actor UIXCuteAgent {
         case .ollama(let baseURL, let model):
             client = OllamaAgentClient(baseURL: baseURL, model: model)
         }
-        self.loop = AgentLoop(client: client, executor: executor, configuration: configuration)
+        let effectiveClient: any LLMClientProtocol =
+            configuration.logFileURL.flatMap { url in
+                try? LoggingLLMClient(wrapping: client, logFileURL: url)
+            } ?? client
+        self.loop = AgentLoop(client: effectiveClient, executor: executor, configuration: configuration)
     }
 
     /// The execution report from the most recent `run`, `step`, or `assert` call.

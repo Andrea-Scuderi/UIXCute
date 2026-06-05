@@ -17,6 +17,11 @@ public struct UIXCuteConfiguration: Sendable {
     /// (subsystem "UIXCute", category "AgentLoop"). View with Console.app or
     /// `log stream --predicate 'subsystem == "UIXCute"' --level debug`.
     public var enableLogging: Bool
+    /// When non-nil, each `converse()` call appends one JSONL record to this file on the
+    /// Mac filesystem (the XCUITest runner process is not sandboxed). The file and any
+    /// intermediate directories are created automatically. Use this to capture raw
+    /// request/response pairs for prompt engineering.
+    public var logFileURL: URL?
 
     public init(
         modelId: String? = nil,
@@ -25,7 +30,8 @@ public struct UIXCuteConfiguration: Sendable {
         stepTimeout: TimeInterval = 15,
         totalTimeout: TimeInterval = 180,
         perceptionMode: PerceptionMode = .accessibilityTree,
-        enableLogging: Bool = false
+        enableLogging: Bool = false,
+        logFileURL: URL? = nil
     ) {
         self.modelId = modelId
         self.region = region
@@ -34,6 +40,7 @@ public struct UIXCuteConfiguration: Sendable {
         self.totalTimeout = totalTimeout
         self.perceptionMode = perceptionMode
         self.enableLogging = enableLogging
+        self.logFileURL = logFileURL
     }
 
     public static let `default` = UIXCuteConfiguration()

@@ -32,12 +32,21 @@ final class DemoAppUITests: XCTestCase {
     private func launchedApp() -> XCUIApplication {
         let app = XCUIApplication()
         app.launch()
+        print("Logs: \(Self.interactionLogURL.absoluteString)")
         return app
     }
 
+    // Appends all LLM request/response pairs here for prompt-engineering review.
+    private static let interactionLogURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("uixcute-interactions.jsonl")
+
     // Default configuration used across most tests.
     private var defaultConfig: UIXCuteConfiguration {
-        UIXCuteConfiguration(perceptionMode: .screenshotAndAccessibilityTree, enableLogging: true)
+        UIXCuteConfiguration(
+            perceptionMode: .screenshotAndAccessibilityTree,
+            enableLogging: true,
+            logFileURL: Self.interactionLogURL
+        )
     }
 
     // MARK: - Login
