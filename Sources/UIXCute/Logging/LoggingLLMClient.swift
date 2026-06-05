@@ -100,7 +100,7 @@ public actor LoggingLLMClient: LLMClientProtocol {
 
     private func writeRecord(_ record: [String: Any]) {
         guard JSONSerialization.isValidJSONObject(record),
-              let data = try? JSONSerialization.data(withJSONObject: record, options: .sortedKeys),
+              let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys , .withoutEscapingSlashes]),
               let newline = "\n".data(using: .utf8) else { return }
         try? fileHandle.write(contentsOf: data + newline)
     }
