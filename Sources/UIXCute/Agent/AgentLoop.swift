@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// System prompt injected at the start of every conversation.
 private let systemPrompt = """
@@ -35,6 +36,7 @@ actor AgentLoop: AgentLoopProtocol {
     private let executor: any ActionExecutorProtocol
     private let tools: [String: any UITool]
     private let configuration: UIXCuteConfiguration
+    private let logger = Logger(subsystem: "UIXCute", category: "AgentLoop")
     private var history: [ConversationMessage] = []
 
     private var executionSteps: [ToolExecutionStep] = []
@@ -113,6 +115,11 @@ actor AgentLoop: AgentLoopProtocol {
 
     // MARK: - Private
 
+    private func log(_ message: String) {
+        guard configuration.enableLogging else { return }
+        logger.debug("\(message, privacy: .public)")
+    }
+
     private func resetTrace() {
         executionSteps = []
         stepCounter = 0
@@ -120,12 +127,17 @@ actor AgentLoop: AgentLoopProtocol {
     }
 
     private func runLoop(goal: String) async throws -> AgentExecutionReport {
+        log("▶ goal: \"\(goal)\"")
         do {
             try await loop()
+            let elapsed = String(format: "%.1f", Date().timeIntervalSince(runStartTime))
+            log("✓ finished in \(elapsed)s")
             let report = buildReport(goal: goal, outcome: .success(reason: "Goal achieved"))
             lastExecutionReport = report
             return report
         } catch {
+            let elapsed = String(format: "%.1f", Date().timeIntervalSince(runStartTime))
+            log("✗ failed in \(elapsed)s: \(failureReason(from: error))")
             let report = buildReport(goal: goal, outcome: .failure(reason: failureReason(from: error)))
             lastExecutionReport = report
             throw error
@@ -158,11 +170,21 @@ actor AgentLoop: AgentLoopProtocol {
                 throw UIXCuteError.timeout(configuration.totalTimeout)
             }
 
+            let outgoing = historyDroppingStaleScreenshots()
+            log("[step \(steps)] → converse: \(outgoing.count) messages, \(tools.count) tools")
             let response: AgentTurnResult = try await client.converse(
                 system: systemPrompt,
-                messages: historyDroppingStaleScreenshots(),
+                messages: outgoing,
                 tools: tools.values.map { $0.definition }
             )
+            let responseText = response.content.compactMap {
+                if case .text(let t) = $0, !t.isEmpty { return t } else { return nil }
+            }.joined(separator: " ")
+            let toolNames = response.toolCalls.map(\.name).joined(separator: ", ")
+            log("[step \(steps)] ← stopReason=\(response.stopReason) | toolCalls: [\(toolNames)]")
+            if !responseText.isEmpty {
+                log("[step \(steps)] message: \"\(responseText)\"")
+            }
 
             // Append assistant turn to history using the original block order from Bedrock.
             history.append(ConversationMessage(role: .assistant, content: response.content))
@@ -182,6 +204,8 @@ actor AgentLoop: AgentLoopProtocol {
             // Execute each tool call and collect results
             var toolResultContents: [MessageContent] = []
             for call in response.toolCalls {
+                let inputDesc = call.input.map { "\($0.key): \"\($0.value)\"" }.sorted().joined(separator: ", ")
+                log("[step \(steps)] ⚙ \(call.name)(\(inputDesc))")
                 let result = try await executeToolCall(call)
 
                 let resultSummary: String
@@ -193,6 +217,7 @@ actor AgentLoop: AgentLoopProtocol {
                         if case .text(let s) = $0 { return s } else { return nil }
                     }.joined(separator: "\n")
                 }
+                log("[step \(steps)] ✓ \(call.name) \(call.input) → \"\(resultSummary.prefix(120))\"...")
                 executionSteps.append(ToolExecutionStep(
                     stepIndex: stepCounter,
                     toolName: call.name,

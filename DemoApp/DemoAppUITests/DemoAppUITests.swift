@@ -18,7 +18,7 @@ import UIXCute
 @MainActor
 final class DemoAppUITests: XCTestCase {
 
-    let backend = AgentBackend.ollama(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "qwen3:8b")
+    let backend = AgentBackend.ollama(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "gemma4")
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -37,7 +37,7 @@ final class DemoAppUITests: XCTestCase {
 
     // Default configuration used across most tests.
     private var defaultConfig: UIXCuteConfiguration {
-        UIXCuteConfiguration(perceptionMode: .accessibilityTree)
+        UIXCuteConfiguration(perceptionMode: .screenshotAndAccessibilityTree, enableLogging: true)
     }
 
     // MARK: - Login

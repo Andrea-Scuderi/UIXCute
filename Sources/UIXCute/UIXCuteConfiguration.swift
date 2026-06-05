@@ -13,6 +13,10 @@ public struct UIXCuteConfiguration: Sendable {
     public var totalTimeout: TimeInterval
     /// Controls what UI state snapshot is sent to the model each turn.
     public var perceptionMode: PerceptionMode
+    /// When `true`, logs each LLM request/response and tool dispatch to the system log
+    /// (subsystem "UIXCute", category "AgentLoop"). View with Console.app or
+    /// `log stream --predicate 'subsystem == "UIXCute"' --level debug`.
+    public var enableLogging: Bool
 
     public init(
         modelId: String? = nil,
@@ -20,7 +24,8 @@ public struct UIXCuteConfiguration: Sendable {
         maxSteps: Int = 40,
         stepTimeout: TimeInterval = 15,
         totalTimeout: TimeInterval = 180,
-        perceptionMode: PerceptionMode = .accessibilityTree
+        perceptionMode: PerceptionMode = .accessibilityTree,
+        enableLogging: Bool = false
     ) {
         self.modelId = modelId
         self.region = region
@@ -28,6 +33,7 @@ public struct UIXCuteConfiguration: Sendable {
         self.stepTimeout = stepTimeout
         self.totalTimeout = totalTimeout
         self.perceptionMode = perceptionMode
+        self.enableLogging = enableLogging
     }
 
     public static let `default` = UIXCuteConfiguration()

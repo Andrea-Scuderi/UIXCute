@@ -88,6 +88,7 @@ private func ollamaMessages(system: String, messages: [ConversationMessage]) -> 
             var textParts: [String] = []
             var images: [String] = []
             var toolMessages: [OllamaMessage] = []
+            var toolResultImages: [String] = []
             for block in msg.content {
                 switch block {
                 case .text(let t) where !t.isEmpty:
@@ -103,6 +104,9 @@ private func ollamaMessages(system: String, messages: [ConversationMessage]) -> 
                         content: text,
                         toolCallId: id
                     ))
+                    toolResultImages.append(contentsOf: content.compactMap {
+                        if case .image(let b64) = $0 { return b64 } else { return nil }
+                    })
                 default:
                     break
                 }
@@ -115,6 +119,9 @@ private func ollamaMessages(system: String, messages: [ConversationMessage]) -> 
                 ))
             }
             result.append(contentsOf: toolMessages)
+            if !toolResultImages.isEmpty {
+                result.append(OllamaMessage(role: "user", content: "", images: toolResultImages))
+            }
         }
     }
     return result

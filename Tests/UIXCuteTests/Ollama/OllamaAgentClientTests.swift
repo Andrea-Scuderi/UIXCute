@@ -146,6 +146,26 @@ struct OllamaAgentClientTests {
         #expect(toolMessages[1]["content"] as? String == "fail")
     }
 
+    @Test("Tool result with image block emits follow-up user message with images")
+    func toolResultWithImageEmitsFollowUpUserMessage() async throws {
+        let client = makeClient()
+        respond(with: #"{"message":{"role":"assistant","content":"ok"},"done_reason":"stop"}"#)
+
+        let msg = ConversationMessage(role: .user, content: [
+            .toolResult(id: "id1", content: [.text("ok"), .image(base64: "img==")], isError: false),
+        ])
+        _ = try await client.converse(system: "sys", messages: [msg], tools: [])
+
+        let messages = capturedMessages()
+        let toolMsg = try #require(messages.first { $0["role"] as? String == "tool" })
+        #expect(toolMsg["content"] as? String == "ok")
+        #expect(toolMsg["images"] == nil)
+
+        let toolIdx = try #require(messages.firstIndex { $0["role"] as? String == "tool" })
+        let followUp = try #require(messages.dropFirst(toolIdx + 1).first { $0["role"] as? String == "user" })
+        #expect((followUp["images"] as? [String]) == ["img=="])
+    }
+
     @Test("Assistant with tool use encodes tool_calls array")
     func assistantToolUseEncodesToolCalls() async throws {
         let client = makeClient()
