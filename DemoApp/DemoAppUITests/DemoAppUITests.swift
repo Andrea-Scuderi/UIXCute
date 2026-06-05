@@ -37,8 +37,14 @@ final class DemoAppUITests: XCTestCase {
     }
 
     // Appends all LLM request/response pairs here for prompt-engineering review.
-    private static let interactionLogURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("uixcute-interactions.jsonl")
+    // SIMULATOR_HOST_HOME is exported by the simulator runtime and points to the Mac
+    // user's home directory — avoids the per-run simulator container UUID in $TMPDIR.
+    private static let interactionLogURL: URL = {
+        let home = ProcessInfo.processInfo.environment["SIMULATOR_HOST_HOME"]
+            ?? NSHomeDirectory()
+        return URL(fileURLWithPath: home)
+            .appendingPathComponent("Desktop/uixcute-interactions.jsonl")
+    }()
 
     // Default configuration used across most tests.
     private var defaultConfig: UIXCuteConfiguration {
