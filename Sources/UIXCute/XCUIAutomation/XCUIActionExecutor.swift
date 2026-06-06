@@ -7,10 +7,15 @@ import Foundation
 final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     private let app: XCUIApplication
     private let stepTimeout: TimeInterval
+    private let settleTimeout: TimeInterval
 
-    init(app: XCUIApplication, stepTimeout: TimeInterval) {
+    /// Interval between stability checks while waiting for the UI to settle.
+    private static let settlePollInterval: TimeInterval = 0.1
+
+    init(app: XCUIApplication, stepTimeout: TimeInterval, settleTimeout: TimeInterval = 1.0) {
         self.app = app
         self.stepTimeout = stepTimeout
+        self.settleTimeout = settleTimeout
     }
 
     // MARK: - ActionExecutorProtocol
@@ -76,7 +81,8 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     }
 
     func captureContext(perceptionMode: PerceptionMode) async throws -> UIContext {
-        await MainActor.run {
+        await waitForUISettle()
+        return await MainActor.run {
             let tree: String?
             let screenshot: String?
 
@@ -102,6 +108,26 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
             }
 
             return UIContext(accessibilityTree: tree, screenshotBase64: screenshot)
+        }
+    }
+
+    /// Waits for the UI to stop changing before the caller captures context.
+    ///
+    /// Each `AccessibilityCapture.capture` triggers `snapshot()`, which carries XCUITest's automatic
+    /// idle synchronization (waits for the main run loop to quiesce) for free. On top of that, this
+    /// compares consecutive accessibility trees to catch in-flight animations that idle sync misses
+    /// (e.g. a navigation push still animating). Returns as soon as two snapshots match, so a static
+    /// screen costs a single poll interval; bails after `settleTimeout`. The tree is used purely as a
+    /// motion signal here — it is not retained — so this works even in `.screenshotOnly` mode.
+    private func waitForUISettle() async {
+        guard settleTimeout > 0 else { return }
+        let deadline = Date().addingTimeInterval(settleTimeout)
+        var previous = await MainActor.run { AccessibilityCapture.capture(from: app) }
+        while Date() < deadline {
+            try? await Task.sleep(nanoseconds: UInt64(Self.settlePollInterval * 1_000_000_000))
+            let current = await MainActor.run { AccessibilityCapture.capture(from: app) }
+            if current == previous { return }
+            previous = current
         }
     }
 

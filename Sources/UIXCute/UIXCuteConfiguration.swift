@@ -9,6 +9,13 @@ public struct UIXCuteConfiguration: Sendable {
     public var maxSteps: Int
     /// Per-action timeout passed to `waitForElement` and XCUI interactions.
     public var stepTimeout: TimeInterval
+    /// Maximum time to wait for the UI to stop changing before capturing context.
+    /// XCUITest's automatic idle synchronization already waits for the main run loop to quiesce
+    /// on each snapshot; this adds a short stability check on top to let animations (navigation
+    /// pushes, sheet presentations) finish before the model observes the screen. The wait exits
+    /// as soon as two consecutive snapshots match, so a static screen pays only one poll interval.
+    /// Set to `0` to disable and rely solely on XCUITest's idle synchronization.
+    public var captureSettleTimeout: TimeInterval
     /// Wall-clock budget for the entire `run(goal:)` or `step(_:)` call.
     public var totalTimeout: TimeInterval
     /// Controls what UI state snapshot is sent to the model each turn.
@@ -29,6 +36,7 @@ public struct UIXCuteConfiguration: Sendable {
         maxSteps: Int = 40,
         stepTimeout: TimeInterval = 15,
         totalTimeout: TimeInterval = 180,
+        captureSettleTimeout: TimeInterval = 1.0,
         perceptionMode: PerceptionMode = .accessibilityTree,
         enableLogging: Bool = false,
         logFileURL: URL? = nil
@@ -38,6 +46,7 @@ public struct UIXCuteConfiguration: Sendable {
         self.maxSteps = maxSteps
         self.stepTimeout = stepTimeout
         self.totalTimeout = totalTimeout
+        self.captureSettleTimeout = captureSettleTimeout
         self.perceptionMode = perceptionMode
         self.enableLogging = enableLogging
         self.logFileURL = logFileURL

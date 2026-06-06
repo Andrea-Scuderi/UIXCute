@@ -8,8 +8,8 @@ Your job is to interact with an iOS app and complete the test goal described by 
 
 Guidelines:
 - Use the accessibility tree to find elements by their `identifier` or `label`.
-- After each interaction, call `getContext` to observe the updated UI state.
-- If an element is not visible, try scrolling to reveal it before giving up.
+- After every action, the updated UI state is returned to you automatically — read it before deciding your next step. You do not need to request it.
+- If an element is not visible, use `scroll` to reveal it before giving up.
 - When the goal is fully achieved, call `terminate` with `success: true`.
 - If the goal cannot be achieved after exhausting reasonable attempts, call `terminate` with `success: false` and a clear reason.
 - For assertion tasks: evaluate the condition against the current UI context and call `terminate` immediately.
@@ -53,15 +53,15 @@ actor AgentLoop: AgentLoopProtocol {
         self.executor = executor
         self.configuration = configuration
 
+        // `getContext` is intentionally not registered: fresh UI state is auto-appended to every
+        // action's tool result (see `freshContextBlocks`), so the model never needs to ask for it.
+        // `swipe`/`scroll` are merged into the single `scroll` tool to reduce wrong-tool selection.
         let waitTool = WaitForElementTool(defaultTimeout: configuration.stepTimeout)
-        let getCtxTool = GetContextTool(perceptionMode: configuration.perceptionMode)
         let allTools: [any UITool] = [
             TapTool(),
             TypeTextTool(),
-            SwipeTool(),
             ScrollTool(),
             waitTool,
-            getCtxTool,
             TerminateTool(),
         ]
         self.tools = Dictionary(uniqueKeysWithValues: allTools.map { ($0.definition.name, $0) })
@@ -237,7 +237,13 @@ actor AgentLoop: AgentLoopProtocol {
                         throw UIXCuteError.agentTerminatedWithFailure(reason: reason)
                     }
                 case .success(let contents):
-                    toolResultContents.append(.toolResult(id: call.id, content: contents, isError: false))
+                    // Auto-append fresh UI state so the model observes the post-action screen
+                    // without spending a turn on `getContext`. `getContext` already includes it.
+                    var resultContents = contents
+                    if call.name != GetContextTool.toolName {
+                        resultContents.append(contentsOf: await freshContextBlocks())
+                    }
+                    toolResultContents.append(.toolResult(id: call.id, content: resultContents, isError: false))
                 }
             }
 
@@ -249,6 +255,19 @@ actor AgentLoop: AgentLoopProtocol {
         }
 
         throw UIXCuteError.maxStepsExceeded(steps: configuration.maxSteps)
+    }
+
+    /// Captures fresh UI state to append to an action's tool result, so the model observes the
+    /// post-action screen without calling `getContext`. The action already succeeded, so a capture
+    /// failure is reported as text rather than aborting the run. Stale trees/screenshots from
+    /// earlier turns are collapsed by `historyDroppingStaleContext`, keeping token cost O(n).
+    private func freshContextBlocks() async -> [MessageContent] {
+        do {
+            let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
+            return context.contentBlocks()
+        } catch {
+            return [.text("(could not capture updated UI state: \(error.localizedDescription))")]
+        }
     }
 
     private func userContent(header: String, context: UIContext) -> [MessageContent] {

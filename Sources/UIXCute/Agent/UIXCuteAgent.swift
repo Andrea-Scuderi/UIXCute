@@ -54,7 +54,11 @@ public actor UIXCuteAgent {
     ///   - configuration: Tuning parameters (timeouts, perception mode). Defaults to `.default`.
     ///   - backend: The LLM backend to use. Use `.ollama(model:)` for a local model.
     public init(app: XCUIApplication, configuration: UIXCuteConfiguration = .default, backend: AgentBackend) {
-        let executor = XCUIActionExecutor(app: app, stepTimeout: configuration.stepTimeout)
+        let executor = XCUIActionExecutor(
+            app: app,
+            stepTimeout: configuration.stepTimeout,
+            settleTimeout: configuration.captureSettleTimeout
+        )
         let client: any LLMClientProtocol
         switch backend {
         case .bedrock:

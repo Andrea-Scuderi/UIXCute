@@ -171,3 +171,22 @@ import Testing
     try await loop.run(goal: "Tap login and verify success")
     #expect(client.callCount == 1)
 }
+
+@Test func agentLoop_autoCapturesContextAfterAction() async throws {
+    let executor = MockActionExecutor()
+    let client = MockBedrockAgentClient()
+    // Model taps, then terminates — it never calls getContext itself.
+    client.responses = [
+        .toolUse(id: "t1", name: "tap", input: ["label": "Login"]),
+        .terminate(success: true, reason: "Logged in"),
+    ]
+    let config = UIXCuteConfiguration(maxSteps: 5, totalTimeout: 30)
+    let loop = AgentLoop(client: client, executor: executor, configuration: config)
+    try await loop.run(goal: "Tap login")
+
+    // Initial run() captures once; the tap's result auto-captures a second time.
+    let captureCount = executor.recordedCalls.filter {
+        if case .captureContext = $0.kind { return true } else { return false }
+    }.count
+    #expect(captureCount == 2)
+}

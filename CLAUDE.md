@@ -44,11 +44,10 @@ Sources/UIXCute/
 │   └── OllamaClientError.swift      # Ollama-specific error cases
 ├── Tools/
 │   ├── ActionExecutorProtocol.swift # DIP boundary — all UI actions go through here
-│   ├── GetContextTool.swift         # tool: capture UI state and return to model
+│   ├── GetContextTool.swift         # tool type (not registered — context is auto-appended); capture UI state
 │   ├── ScrollDirection.swift        # enum: up/down/left/right
-│   ├── ScrollTool.swift             # tool: scroll a container
-│   ├── SwipeDirection.swift         # enum: up/down/left/right
-│   ├── SwipeTool.swift              # tool: swipe gesture
+│   ├── ScrollTool.swift             # tool: scroll screen (no id) or a container (id); merges old swipe+scroll
+│   ├── SwipeDirection.swift         # enum: up/down/left/right (used by ScrollTool's screen-swipe path)
 │   ├── TapTool.swift                # tool: tap an element
 │   ├── TerminateTool.swift          # tool: end the agent loop (success or failure)
 │   ├── ToolDefinition.swift         # name + description + JSON Schema
@@ -78,7 +77,7 @@ Tests/UIXCuteTests/
 ├── Ollama/
 │   └── OllamaAgentClientTests.swift # 13 tests using MockURLProtocol; @Suite(.serialized)
 ├── Tools/
-│   ├── SwipeToolTests.swift
+│   ├── ScrollToolTests.swift
 │   ├── TapToolTests.swift
 │   ├── TerminateToolTests.swift
 │   ├── TypeTextToolTests.swift
@@ -134,8 +133,10 @@ UIXCuteAgent (public, XCTest-only)
         │     └── UIContext { accessibilityTree?, screenshotBase64? }
         ├── builds [MessageContent] via userContent(header:context:)
         │     └── .text(goal + accessibility tree)  +  .image(base64:) if screenshot present
-        ├── trims stale screenshots via droppingStaleScreenshots(from:)
-        │     └── keeps only the most recent .image block; replaces older ones with placeholder text
+        ├── trims stale context via historyDroppingStaleContext()
+        │     └── droppingStaleScreenshots + droppingStaleAccessibilityTrees:
+        │         keep only the most recent .image block AND the most recent "## Accessibility Tree"
+        │         section; older ones become placeholder text (keeps token cost O(n), not O(n²))
         │         (.screenshotFallback: fallback decision made in XCUIActionExecutor, not here)
         ├── sends conversation + tool definitions to LLMClientProtocol
         │     ├── BedrockAgentClient  — translates to Bedrock Converse API (soto v7)
@@ -143,8 +144,12 @@ UIXCuteAgent (public, XCTest-only)
         ├── receives AgentTurnResult (text + []ToolCall)
         ├── dispatches each ToolCall to a UITool implementation
         │     └── UITool returns ToolExecutionResult.success([MessageContent])
-        │           — may include .image(base64:) for getContext results
+        ├── auto-appends fresh UIContext to every action's tool result (freshContextBlocks)
+        │     └── so the model observes the post-action screen without calling getContext
         └── loops until terminate tool is called or limits hit
+
+Registered tools (what the model sees): tap, typeText, scroll, waitForElement, terminate.
+getContext exists as a type but is NOT registered — context is auto-appended after each action.
 ```
 
 ### Execution report
@@ -255,7 +260,15 @@ public enum MessageContent {
 
 `ToolExecutionResult.success` carries `[MessageContent]` (not a plain `String`), so `getContext` can return an image block alongside text. All other tools wrap their text in `[.text("...")]`.
 
-**Screenshot trimming** — `droppingStaleScreenshots(from:)` is a module-level free function (testable without the actor) called by `AgentLoop` before every `converse` request. It walks `history` front-to-back and replaces every `.image` block except the last one with `.text("[screenshot replaced by latest]")`. This keeps screenshot token cost O(n) instead of O(n²) across steps.
+**Context trimming** — `historyDroppingStaleContext()` composes two module-level free functions (testable without the actor), called by `AgentLoop` before every `converse` request:
+- `droppingStaleScreenshots(from:)` — walks `history` front-to-back and replaces every `.image` block except the last with `.text("[screenshot replaced by latest]")`.
+- `droppingStaleAccessibilityTrees(from:)` — replaces every `## Accessibility Tree` section except the last with a placeholder, preserving any text before the marker (e.g. the goal header). Detected via the shared `accessibilityTreeMarker` constant.
+
+Both scan top-level blocks and blocks nested inside `.toolResult`. This keeps screenshot **and** accessibility-tree token cost O(n) instead of O(n²) across steps — the key fix for small text-only models, whose context the auto-appended trees would otherwise blow up.
+
+**Auto-context** — after every non-`getContext` action tool returns `.success`, `AgentLoop` appends fresh `UIContext.contentBlocks()` to that tool's `toolResult` (see `freshContextBlocks`). The model therefore observes the post-action screen without spending a turn on `getContext`, which is why `getContext` is no longer registered. The auto-appended blocks are NOT included in the execution report's `resultSummary` (that is computed from the original tool result).
+
+**Settle before capture** — `XCUIActionExecutor.captureContext` first calls `waitForUISettle()`, which waits for the UI to stop changing before snapshotting. XCUITest's automatic idle synchronization (built into `snapshot()`) already waits for the main run loop to quiesce; `waitForUISettle` layers a stability check on top — it polls the accessibility tree every 0.1s and returns as soon as two consecutive snapshots match, catching in-flight animations (navigation pushes, sheet presentations) that idle sync alone misses. A static screen costs one poll interval; the wait is bounded by `UIXCuteConfiguration.captureSettleTimeout` (default 1.0s, `0` disables it). This matters most now that auto-context captures synchronously right after an action, instead of after an LLM round-trip that used to let the UI settle incidentally.
 
 ### Bedrock / soto v7 type reference
 
