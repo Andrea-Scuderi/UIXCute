@@ -114,6 +114,52 @@ import Testing
     #expect(b64 == "img2")
 }
 
+// MARK: - droppingStaleAccessibilityTrees tests
+
+@Test func droppingStaleAccessibilityTrees_singleTree_returnsHistoryUnchanged() {
+    let history = [
+        ConversationMessage(role: .user, content: [.text("Goal: tap login\n\n\(accessibilityTreeMarker)\nButton, id=\"login\"")])
+    ]
+    let result = droppingStaleAccessibilityTrees(from: history)
+    guard case .text(let t) = result[0].content[0] else { Issue.record("Expected text block"); return }
+    #expect(t.contains("Button, id=\"login\""))
+}
+
+@Test func droppingStaleAccessibilityTrees_keepsOnlyLatestTree_preservingHeaders() {
+    let history = [
+        ConversationMessage(role: .user, content: [.text("Goal: log in\n\n\(accessibilityTreeMarker)\nButton, id=\"old\"")]),
+        ConversationMessage(role: .assistant, content: [.toolUse(id: "t1", name: "getContext", input: [:])]),
+        ConversationMessage(role: .user, content: [
+            .toolResult(id: "t1", content: [.text("\(accessibilityTreeMarker)\nButton, id=\"new\"")], isError: false)
+        ]),
+    ]
+    let result = droppingStaleAccessibilityTrees(from: history)
+
+    // First (stale) tree: header kept, tree body dropped.
+    guard case .text(let first) = result[0].content[0] else { Issue.record("Expected text"); return }
+    #expect(first.contains("Goal: log in"))
+    #expect(!first.contains("id=\"old\""))
+    #expect(!first.contains(accessibilityTreeMarker))
+
+    // Latest tree inside the tool result: kept verbatim.
+    guard case .toolResult(_, let nested, _) = result[2].content[0],
+          case .text(let latest) = nested[0] else { Issue.record("Expected nested tree"); return }
+    #expect(latest.contains("id=\"new\""))
+}
+
+@Test func droppingStaleAccessibilityTrees_noMarker_leavesTextUntouched() {
+    let history = [
+        ConversationMessage(role: .user, content: [.text("Tapped element")]),
+        ConversationMessage(role: .user, content: [.text("Typed text")]),
+    ]
+    let result = droppingStaleAccessibilityTrees(from: history)
+    guard case .text(let a) = result[0].content[0], case .text(let b) = result[1].content[0] else {
+        Issue.record("Expected text blocks"); return
+    }
+    #expect(a == "Tapped element")
+    #expect(b == "Typed text")
+}
+
 // MARK: - AgentLoop integration test
 
 @Test func agentLoop_terminatesSuccessfullyWithMockClient() async throws {

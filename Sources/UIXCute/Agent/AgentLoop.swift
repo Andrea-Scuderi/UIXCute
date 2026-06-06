@@ -170,7 +170,7 @@ actor AgentLoop: AgentLoopProtocol {
                 throw UIXCuteError.timeout(configuration.totalTimeout)
             }
 
-            let outgoing = historyDroppingStaleScreenshots()
+            let outgoing = historyDroppingStaleContext()
             log("[step \(steps)] → converse: \(outgoing.count) messages, \(tools.count) tools")
             let response: AgentTurnResult = try await client.converse(
                 system: systemPrompt,
@@ -254,7 +254,7 @@ actor AgentLoop: AgentLoopProtocol {
     private func userContent(header: String, context: UIContext) -> [MessageContent] {
         var textParts: [String] = [header]
         if let tree = context.accessibilityTree {
-            textParts.append("## Accessibility Tree\n\(tree)")
+            textParts.append("\(accessibilityTreeMarker)\n\(tree)")
         } else if context.screenshotBase64 == nil {
             textParts.append("(no UI context available)")
         }
@@ -265,8 +265,8 @@ actor AgentLoop: AgentLoopProtocol {
         return blocks
     }
 
-    private func historyDroppingStaleScreenshots() -> [ConversationMessage] {
-        droppingStaleScreenshots(from: history)
+    private func historyDroppingStaleContext() -> [ConversationMessage] {
+        droppingStaleAccessibilityTrees(from: droppingStaleScreenshots(from: history))
     }
 
     private func executeToolCall(_ call: ToolCall) async throws -> ToolExecutionResult {
@@ -318,6 +318,60 @@ private func replacingStaleImage(in block: MessageContent, toReplace: Int, repla
         return .toolResult(
             id: id,
             content: nested.map { replacingStaleImage(in: $0, toReplace: toReplace, replaced: &replaced) },
+            isError: isError
+        )
+    default:
+        return block
+    }
+}
+
+// MARK: - Accessibility-tree history trimming (free functions for testability)
+
+/// Marker that prefixes every accessibility-tree section embedded in a text block.
+/// Shared by `AgentLoop.userContent`, `UIContext.contentBlocks`, and the trimming below.
+let accessibilityTreeMarker = "## Accessibility Tree"
+
+/// Placeholder substituted for a stale accessibility-tree section.
+private let staleTreePlaceholder = "[earlier UI state removed — see latest accessibility tree below]"
+
+/// Returns `history` with every accessibility-tree section except the most recent collapsed
+/// to a short placeholder. Only the tree portion of a text block is removed — any text that
+/// precedes the marker (e.g. the goal header) is preserved. Keeps tree token cost O(n) instead
+/// of O(n²) across steps, mirroring `droppingStaleScreenshots` for text-only backends.
+func droppingStaleAccessibilityTrees(from history: [ConversationMessage]) -> [ConversationMessage] {
+    let total = history.flatMap(\.content).reduce(0) { $0 + treeBlockCount(in: $1) }
+    guard total > 1 else { return history }
+    let toReplace = total - 1
+    var replaced = 0
+    return history.map { message in
+        ConversationMessage(
+            role: message.role,
+            content: message.content.map { replacingStaleTree(in: $0, toReplace: toReplace, replaced: &replaced) }
+        )
+    }
+}
+
+private func treeBlockCount(in block: MessageContent) -> Int {
+    switch block {
+    case .text(let t):                   return t.contains(accessibilityTreeMarker) ? 1 : 0
+    case .toolResult(_, let nested, _):  return nested.reduce(0) { $0 + treeBlockCount(in: $1) }
+    default:                             return 0
+    }
+}
+
+private func replacingStaleTree(in block: MessageContent, toReplace: Int, replaced: inout Int) -> MessageContent {
+    switch block {
+    case .text(let t):
+        guard t.contains(accessibilityTreeMarker), replaced < toReplace else { return block }
+        replaced += 1
+        // Preserve any text before the marker (e.g. the goal header); drop the tree body.
+        let prefix = t.components(separatedBy: accessibilityTreeMarker)[0]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return .text(prefix.isEmpty ? staleTreePlaceholder : "\(prefix)\n\n\(staleTreePlaceholder)")
+    case .toolResult(let id, let nested, let isError):
+        return .toolResult(
+            id: id,
+            content: nested.map { replacingStaleTree(in: $0, toReplace: toReplace, replaced: &replaced) },
             isError: isError
         )
     default:
