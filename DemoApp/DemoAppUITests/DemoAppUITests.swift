@@ -18,7 +18,7 @@ import UIXCute
 @MainActor
 final class DemoAppUITests: XCTestCase {
 
-    let backend = AgentBackend.ollama(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "gemma4")
+    let backend = AgentBackend.bedrock //.ollama(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "gemma4")
 
     override func setUpWithError() throws {
         continueAfterFailure = false

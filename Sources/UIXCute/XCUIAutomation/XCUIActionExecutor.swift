@@ -8,14 +8,21 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     private let app: XCUIApplication
     private let stepTimeout: TimeInterval
     private let settleTimeout: TimeInterval
+    private let screenshotMaxDimension: Int?
 
     /// Interval between stability checks while waiting for the UI to settle.
     private static let settlePollInterval: TimeInterval = 0.1
 
-    init(app: XCUIApplication, stepTimeout: TimeInterval, settleTimeout: TimeInterval = 1.0) {
+    init(
+        app: XCUIApplication,
+        stepTimeout: TimeInterval,
+        settleTimeout: TimeInterval = 1.0,
+        screenshotMaxDimension: Int? = 1024
+    ) {
         self.app = app
         self.stepTimeout = stepTimeout
         self.settleTimeout = settleTimeout
+        self.screenshotMaxDimension = screenshotMaxDimension
     }
 
     // MARK: - ActionExecutorProtocol
@@ -92,15 +99,15 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
                 screenshot = nil
             case .screenshotOnly:
                 tree = nil
-                screenshot = ScreenshotCapture.captureBase64()
+                screenshot = ScreenshotCapture.captureBase64(maxDimension: screenshotMaxDimension)
             case .screenshotAndAccessibilityTree:
                 tree = AccessibilityCapture.capture(from: app)
-                screenshot = ScreenshotCapture.captureBase64()
+                screenshot = ScreenshotCapture.captureBase64(maxDimension: screenshotMaxDimension)
             case .screenshotFallback:
                 let captured = AccessibilityCapture.capture(from: app)
                 if captured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     tree = nil
-                    screenshot = ScreenshotCapture.captureBase64()
+                    screenshot = ScreenshotCapture.captureBase64(maxDimension: screenshotMaxDimension)
                 } else {
                     tree = captured
                     screenshot = nil

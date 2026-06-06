@@ -20,6 +20,12 @@ public struct UIXCuteConfiguration: Sendable {
     public var totalTimeout: TimeInterval
     /// Controls what UI state snapshot is sent to the model each turn.
     public var perceptionMode: PerceptionMode
+    /// When non-nil, screenshots are downscaled so their longer edge is at most this many pixels
+    /// before being sent to the model. Full-resolution Retina PNGs are large and slow, and vision
+    /// models downsample internally anyway (gemma ≈ 896px), so this cuts token cost and latency
+    /// with little accuracy loss. Only affects perception modes that capture a screenshot.
+    /// Set to `nil` to send full-resolution screenshots.
+    public var screenshotMaxDimension: Int?
     /// When `true`, logs each LLM request/response and tool dispatch to the system log
     /// (subsystem "UIXCute", category "AgentLoop"). View with Console.app or
     /// `log stream --predicate 'subsystem == "UIXCute"' --level debug`.
@@ -38,6 +44,7 @@ public struct UIXCuteConfiguration: Sendable {
         totalTimeout: TimeInterval = 180,
         captureSettleTimeout: TimeInterval = 1.0,
         perceptionMode: PerceptionMode = .accessibilityTree,
+        screenshotMaxDimension: Int? = 1024,
         enableLogging: Bool = false,
         logFileURL: URL? = nil
     ) {
@@ -48,6 +55,7 @@ public struct UIXCuteConfiguration: Sendable {
         self.totalTimeout = totalTimeout
         self.captureSettleTimeout = captureSettleTimeout
         self.perceptionMode = perceptionMode
+        self.screenshotMaxDimension = screenshotMaxDimension
         self.enableLogging = enableLogging
         self.logFileURL = logFileURL
     }

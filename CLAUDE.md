@@ -124,6 +124,10 @@ let agent = UIXCuteAgent(app: app, backend: .ollama(baseURL: URL(string: "http:/
 | Ollama `llava`, `llava-llama3`, `qwen2.5vl`, `llama3.2-vision`, `gemma3:12b` | ✓ |
 | Ollama `llama3.2`, `qwen3:8b`, and most text-only models | ✗ — use `.accessibilityTree` perception mode |
 
+**Screenshot downscaling** — when a perception mode captures a screenshot, `ScreenshotCapture.captureBase64(maxDimension:)` downscales it (via ImageIO, so no UIKit/AppKit dependency) so its longer edge is at most `UIXCuteConfiguration.screenshotMaxDimension` (default 1024; `nil` = full resolution). Local vision models downsample internally anyway (gemma ≈ 896px), so this cuts token cost and latency with little accuracy loss. Threaded through `XCUIActionExecutor`.
+
+To use vision (e.g. so a gemma vision model can see a modal the accessibility tree describes poorly), set `perceptionMode: .screenshotAndAccessibilityTree` (or `.screenshotFallback`) and use a vision-capable model. Note `tap` still targets elements by identifier/label from the tree — vision aids the model's *reasoning*, not pixel-level tapping.
+
 ### Execution flow
 
 ```

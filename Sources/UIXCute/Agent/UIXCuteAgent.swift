@@ -57,7 +57,8 @@ public actor UIXCuteAgent {
         let executor = XCUIActionExecutor(
             app: app,
             stepTimeout: configuration.stepTimeout,
-            settleTimeout: configuration.captureSettleTimeout
+            settleTimeout: configuration.captureSettleTimeout,
+            screenshotMaxDimension: configuration.screenshotMaxDimension
         )
         let client: any LLMClientProtocol
         switch backend {
