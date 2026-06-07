@@ -158,20 +158,8 @@ final class DemoAppUITests: XCTestCase {
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, "Navigate to the Profile tab")
         try await step(agent, "Tap Track Order")
-        // Step 1: tap the in-app button (it IS in the tree).
         try await step(agent, "Tap the Allow Location Access button")
-        // Step 2: the SpringBoard location permission alert is now on screen.
-        // The app's accessibility tree still shows the underlying app elements (including
-        // allow_location_button), but they cannot be tapped — the alert intercepts all touches.
-        // The alert's own buttons are NOT in the tree. tapScreenFallback is the only option.
-        try await step(agent, """
-            A system iOS location permission alert is now covering the screen.
-            The accessibility tree still shows app elements beneath it — ignore them,
-            they cannot be tapped while the alert is visible.
-            The alert buttons are NOT in the tree.
-            Use tapScreenFallback to tap "Allow Once"
-            (roughly x=0.5, y=0.5 on the alert).
-        """)
+        try await step(agent, #"Tap "Allow Once" to grant location access"#)
         try await assert(agent, "A map is visible showing the delivery location")
     }
 

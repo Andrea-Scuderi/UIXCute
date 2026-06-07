@@ -274,6 +274,17 @@ Both scan top-level blocks and blocks nested inside `.toolResult`. This keeps sc
 
 **Settle before capture** — `XCUIActionExecutor.captureContext` first calls `waitForUISettle()`, which waits for the UI to stop changing before snapshotting. XCUITest's automatic idle synchronization (built into `snapshot()`) already waits for the main run loop to quiesce; `waitForUISettle` layers a stability check on top — it polls the accessibility tree every 0.1s and returns as soon as two consecutive snapshots match, catching in-flight animations (navigation pushes, sheet presentations) that idle sync alone misses. A static screen costs one poll interval; the wait is bounded by `UIXCuteConfiguration.captureSettleTimeout` (default 1.0s, `0` disables it). This matters most now that auto-context captures synchronously right after an action, instead of after an LLM round-trip that used to let the UI settle incidentally.
 
+### iOS system alerts (SpringBoard)
+
+iOS permission prompts (location, camera, photos, notifications) are rendered by **SpringBoard** (`com.apple.springboard`), a separate process — their buttons ("Allow Once", "Allow While Using App", "Don't Allow") never appear in the app-under-test's accessibility tree, and the app elements that *are* in the tree can't be tapped while the alert intercepts touches. `XCUIActionExecutor` handles this **automatically and entirely within the XCTest-only layer** — no new `ActionExecutorProtocol` method, no new tool, no `AgentLoop` flow change:
+
+- **Detection** — `activeSystemAlert()` returns `springboard.alerts.firstMatch` when it `.exists` (a synchronous check, not `waitForExistence`, so it adds no per-capture latency). The SpringBoard proxy is built once and cached on the MainActor (`cachedSpringboard`), so runs that never hit an alert don't spin it up.
+- **Surfacing** — when an alert is active, `captureContext` appends a `## System Alert (SpringBoard)` section to the captured tree via `appendingSystemAlertSection(to:)`, listing the alert's tappable buttons (parsed by the new `XCUIAccessibilityParser.parse(element:)`, which formats a single element's subtree identically to the app tree). The section lives *inside* the accessibility-tree text block, so stale-context trimming (`accessibilityTreeMarker`) collapses old copies for free. It works in `.accessibilityTree` mode (**no vision model needed**) and still surfaces button labels under `.screenshotOnly`.
+- **Tap routing** — `tap(...)` falls back to `findInSystemAlert(identifier:label:)` when the app tree has no matching element, locating the button inside the SpringBoard alert by `identifier` then `label` and tapping it there. The app path stays the default; SpringBoard is consulted only on a miss.
+- **Model guidance** — the `AgentLoop` system prompt tells the model that when a `## System Alert (SpringBoard)` section appears, only its listed buttons are tappable; it taps the right one by `label` to proceed.
+
+The net effect: the agent grants/dismisses a system permission alert just by tapping a button label (e.g. `step(agent, #"Tap "Allow Once" to grant location access"#)`), with no screen coordinates and no vision. See `DemoAppUITests.testTrackOrderRequestsLocationAndShowsMap`.
+
 ### Bedrock / soto v7 type reference
 
 The Converse API uses these soto types (easy to get wrong):

@@ -15,6 +15,10 @@ Guidelines:
   its Close, OK, Continue, Not Now, Allow, Dismiss, or "✕" control — then resume the goal.
   Such a dialog appearing right after an action usually means that action SUCCEEDED, so do
   not report failure just because the expected screen is temporarily hidden behind it.
+- When a `## System Alert (SpringBoard)` section appears in the UI state, an iOS system
+  permission alert is on screen. ONLY the buttons listed in that section are tappable — tap
+  the appropriate one by its `label` (e.g. "Allow Once", "Allow While Using App") to proceed,
+  and ignore the app elements above it until the alert is gone.
 - When the goal is fully achieved, call `terminate` with `success: true`.
 - If the goal cannot be achieved after exhausting reasonable attempts, call `terminate` with `success: false` and a clear reason.
 - For assertion tasks: evaluate the condition against the current UI context and call `terminate` immediately.

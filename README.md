@@ -37,6 +37,13 @@ Each call to `run(goal:)` or `step(_:)` enters an agentic loop:
 
 When screenshots are enabled, only the **most recent screenshot** is included in each Bedrock request. Older screenshots are replaced with a `[screenshot replaced by latest]` placeholder so the full action history is preserved without quadratic token growth.
 
+**iOS system permission alerts** (location, camera, photos, notifications) are handled automatically. These prompts are drawn by SpringBoard, a separate process, so their buttons never appear in the app's own accessibility tree. UIXCute detects an active system alert during context capture, surfaces its buttons to the model as a `## System Alert (SpringBoard)` section, and routes a `tap` to the alert when the app has no matching element. The agent can grant or dismiss the prompt just by tapping a button label — no screen coordinates and no vision model required:
+
+```swift
+try await agent.step("Tap the Allow Location Access button")
+try await agent.step(#"Tap "Allow Once" to grant location access"#)
+```
+
 ## Requirements
 
 - Xcode 26+ with Swift 6.2
@@ -342,6 +349,7 @@ do {
 - **Use step-by-step mode** when you need guaranteed checkpoints between actions.
 - **Start with `.accessibilityTree`** (the default). Use `.screenshotFallback` for apps with mixed standard and custom views — it uses the tree when available and falls back to a screenshot only when the tree is empty. Use `.screenshotAndAccessibilityTree` only when you always need both.
 - If the agent keeps getting lost, increase `maxSteps` or break the goal into multiple `step(_:)` calls.
+- **iOS permission alerts are handled for you** — just instruct the agent to tap the button you want (e.g. *"Tap Allow Once"*). No need to mention coordinates or that the alert is system-drawn.
 
 ## Architecture overview
 

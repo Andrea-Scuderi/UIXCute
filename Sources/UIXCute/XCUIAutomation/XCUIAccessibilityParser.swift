@@ -23,6 +23,20 @@ enum XCUIAccessibilityParser {
         }
     }
 
+    /// Returns a filtered, line-oriented representation of a single element's subtree.
+    /// Used to surface a SpringBoard system-alert subtree alongside the app tree.
+    /// Falls back to compacting the element's `debugDescription` if a snapshot cannot be taken.
+    static func parse(element: XCUIElement) -> String {
+        do {
+            var lines: [String] = []
+            try appendLines(from: element.snapshot(), depth: 0, into: &lines)
+            let result = lines.joined(separator: "\n")
+            return result.isEmpty ? compactDescription(element.debugDescription) : result
+        } catch {
+            return compactDescription(element.debugDescription)
+        }
+    }
+
     // MARK: - Snapshot walk
 
     /// Emits one line per meaningful element. Display depth advances only when a line is emitted,

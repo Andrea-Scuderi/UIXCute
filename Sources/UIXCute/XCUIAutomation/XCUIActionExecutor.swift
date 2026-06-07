@@ -10,6 +10,20 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     private let settleTimeout: TimeInterval
     private let screenshotMaxDimension: Int?
 
+    /// Cached SpringBoard handle, used to detect and tap iOS system permission alerts (location,
+    /// camera, notifications, …). These alerts live in a separate process and never appear in
+    /// the app's own accessibility tree. Built on first use (see `springboard`) so runs that
+    /// never hit an alert don't spin up a second app proxy. Only touched on the MainActor.
+    private var cachedSpringboard: XCUIApplication?
+
+    @MainActor
+    private var springboard: XCUIApplication {
+        if let cachedSpringboard { return cachedSpringboard }
+        let proxy = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        cachedSpringboard = proxy
+        return proxy
+    }
+
     /// Interval between stability checks while waiting for the UI to settle.
     private static let settlePollInterval: TimeInterval = 0.1
 
@@ -30,10 +44,17 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     func tap(identifier: String?, label: String?, elementType: String?) async throws {
         try await MainActor.run {
             let element = findElement(identifier: identifier, label: label, elementType: elementType)
-            guard element.waitForExistence(timeout: stepTimeout) else {
-                throw UIXCuteError.xcuiError(underlying: XCUIError.elementNotFound(identifier: identifier, label: label))
+            if element.waitForExistence(timeout: stepTimeout) {
+                element.tap()
+                return
             }
-            element.tap()
+            // The app tree has no such element. A system permission alert (rendered by
+            // SpringBoard) may be intercepting touches — its buttons aren't in the app tree.
+            if let alertButton = findInSystemAlert(identifier: identifier, label: label) {
+                alertButton.tap()
+                return
+            }
+            throw UIXCuteError.xcuiError(underlying: XCUIError.elementNotFound(identifier: identifier, label: label))
         }
     }
 
@@ -114,8 +135,60 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
                 }
             }
 
-            return UIContext(accessibilityTree: tree, screenshotBase64: screenshot)
+            // Surface any active SpringBoard system alert (permission prompts, etc.) so the
+            // model can see and tap its buttons by label. The alert's buttons never appear in
+            // the app's own tree; the app elements that *are* in `tree` can't be tapped while
+            // the alert is up, so we mark the alert section as the only tappable region.
+            let mergedTree = appendingSystemAlertSection(to: tree)
+
+            return UIContext(accessibilityTree: mergedTree, screenshotBase64: screenshot)
         }
+    }
+
+    /// If a SpringBoard system alert is on screen, returns `tree` with a clearly delimited
+    /// `## System Alert (SpringBoard)` section appended (listing the alert's tappable buttons).
+    /// Returns `tree` unchanged when no alert is present. Builds a fresh string even when
+    /// `tree` is nil (e.g. `.screenshotOnly`) so the model still gets the button labels.
+    @MainActor
+    private func appendingSystemAlertSection(to tree: String?) -> String? {
+        guard let alert = activeSystemAlert() else { return tree }
+        let alertTree = XCUIAccessibilityParser.parse(element: alert)
+        let section = """
+            ## System Alert (SpringBoard)
+            Only the buttons below are tappable right now. The app elements above are blocked by \
+            this alert — tap one of these by its label to dismiss it.
+            \(alertTree)
+            """
+        guard let tree, !tree.isEmpty else { return section }
+        return tree + "\n\n" + section
+    }
+
+    /// Returns the active SpringBoard system alert element, or `nil` if none is on screen.
+    /// Uses a synchronous `.exists` check (not `waitForExistence`) to keep capture latency low.
+    @MainActor
+    private func activeSystemAlert() -> XCUIElement? {
+        let alert = springboard.alerts.firstMatch
+        return alert.exists ? alert : nil
+    }
+
+    /// Looks up a button inside the active SpringBoard alert by `identifier` then `label`.
+    /// Returns `nil` when no alert is present or no matching button exists.
+    @MainActor
+    private func findInSystemAlert(identifier: String?, label: String?) -> XCUIElement? {
+        guard let alert = activeSystemAlert() else { return nil }
+        if let id = identifier {
+            let el = alert.descendants(matching: .any).matching(identifier: id).firstMatch
+            if el.exists { return el }
+        }
+        if let lbl = label {
+            let button = alert.buttons[lbl]
+            if button.exists { return button }
+            let el = alert.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", lbl))
+                .firstMatch
+            if el.exists { return el }
+        }
+        return nil
     }
 
     /// Waits for the UI to stop changing before the caller captures context.
