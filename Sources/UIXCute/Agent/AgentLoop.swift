@@ -91,9 +91,26 @@ actor AgentLoop: AgentLoopProtocol {
     func step(_ instruction: String) async throws -> AgentExecutionReport {
         resetTrace()
         let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
+        let header = """
+            Carry out the following instruction, then call terminate.
+            Instruction: \(instruction)
+
+            Success criteria:
+            - The instruction is complete when the UI state returned after your last action \
+            reflects what was asked — a new screen appeared, text is visible in a field, \
+            a button state changed, etc. Reading the auto-updated UI state is sufficient; \
+            do NOT perform extra actions just to confirm.
+            - If the instruction has multiple parts (e.g. fill a form, then tap a button), \
+            complete each part in order before terminating.
+            - Call terminate(success: true) once everything is done and the UI confirms it.
+            - Call terminate(success: false, reason: <why>) only if an element cannot be found \
+            or an action had no effect after one scroll-and-retry.
+
+            Current UI state:
+            """
         let userMessage = ConversationMessage(
             role: .user,
-            content: userContent(header: "Instruction: \(instruction)\n\nCurrent UI state:", context: context)
+            content: userContent(header: header, context: context)
         )
         history.append(userMessage)
         return try await runLoop(goal: instruction)
