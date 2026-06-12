@@ -338,28 +338,30 @@ actor AgentLoop: AgentLoopProtocol {
     private func freshContextBlocks() async -> [MessageContent] {
         do {
             let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
-            return context.contentBlocks()
+            return context.truncatingTree(maxLines: configuration.maxAccessibilityTreeLines).contentBlocks()
         } catch {
             return [.text("(could not capture updated UI state: \(error.localizedDescription))")]
         }
     }
 
     private func userContent(header: String, context: UIContext) -> [MessageContent] {
+        let capped = context.truncatingTree(maxLines: configuration.maxAccessibilityTreeLines)
         var textParts: [String] = [header]
-        if let tree = context.accessibilityTree {
+        if let tree = capped.accessibilityTree {
             textParts.append("\(accessibilityTreeMarker)\n\(tree)")
-        } else if context.screenshotBase64 == nil {
+        } else if capped.screenshotBase64 == nil {
             textParts.append("(no UI context available)")
         }
         var blocks: [MessageContent] = [.text(textParts.joined(separator: "\n\n"))]
-        if let b64 = context.screenshotBase64 {
+        if let b64 = capped.screenshotBase64 {
             blocks.append(.image(base64: b64))
         }
         return blocks
     }
 
     private func historyDroppingStaleContext() -> [ConversationMessage] {
-        droppingStaleAccessibilityTrees(from: droppingStaleScreenshots(from: history))
+        let trimmed = droppingStaleAccessibilityTrees(from: droppingStaleScreenshots(from: history))
+        return cappingHistory(trimmed, maxMessagePairs: configuration.maxHistoryMessagePairs)
     }
 
     private func executeToolCall(_ call: ToolCall) async throws -> ToolExecutionResult {
@@ -496,4 +498,30 @@ private func replacingStaleTree(in block: MessageContent, toReplace: Int, replac
     default:
         return block
     }
+}
+
+// MARK: - History window cap (free function for testability)
+
+/// Placeholder substituted for the elided middle of a capped history.
+let cappedHistoryPlaceholder = "[earlier conversation history removed to stay within context limit]"
+
+/// Returns `history` capped to `maxMessagePairs` assistant↔tool-result pairs, always keeping
+/// the first message (the goal). When the history is within the limit it is returned unchanged.
+/// Middle messages that are elided are replaced with a single placeholder user message so the
+/// model still receives a syntactically valid conversation.
+///
+/// A "pair" is one assistant turn plus the following user turn (tool results + auto-context),
+/// so `maxMessagePairs = 5` keeps up to 10 messages after the goal.
+func cappingHistory(_ history: [ConversationMessage], maxMessagePairs: Int?) -> [ConversationMessage] {
+    guard let limit = maxMessagePairs, limit > 0 else { return history }
+    // history[0] = initial goal message; the rest are assistant/user pairs.
+    let tail = history.dropFirst()
+    let maxTailMessages = limit * 2
+    guard tail.count > maxTailMessages else { return history }
+    let kept = Array(tail.suffix(maxTailMessages))
+    let placeholder = ConversationMessage(
+        role: .user,
+        content: [.text(cappedHistoryPlaceholder)]
+    )
+    return [history[0], placeholder] + kept
 }

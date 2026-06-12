@@ -23,6 +23,42 @@ import Testing
     #expect(t.contains("login"))
 }
 
+// MARK: - truncatingTree
+
+@Test func truncatingTree_withinLimit_returnsUnchanged() {
+    let tree = (1...5).map { "Line \($0)" }.joined(separator: "\n")
+    let ctx = UIContext(accessibilityTree: tree)
+    let result = ctx.truncatingTree(maxLines: 10)
+    #expect(result.accessibilityTree == tree)
+}
+
+@Test func truncatingTree_exceedsLimit_truncatesAndAppendMarker() throws {
+    let tree = (1...10).map { "Line \($0)" }.joined(separator: "\n")
+    let ctx = UIContext(accessibilityTree: tree)
+    let result = ctx.truncatingTree(maxLines: 5)
+    let truncated = try #require(result.accessibilityTree)
+    let lines = truncated.components(separatedBy: "\n")
+    #expect(lines.count == 6)          // 5 kept + 1 marker
+    #expect(lines.first == "Line 1")
+    #expect(lines.last?.contains("5 more lines") == true)
+}
+
+@Test func truncatingTree_nilLimit_returnsUnchanged() {
+    let tree = (1...100).map { "Line \($0)" }.joined(separator: "\n")
+    let ctx = UIContext(accessibilityTree: tree)
+    let result = ctx.truncatingTree(maxLines: nil)
+    #expect(result.accessibilityTree == tree)
+}
+
+@Test func truncatingTree_preservesScreenshot() {
+    let ctx = UIContext(
+        accessibilityTree: (1...10).map { "L\($0)" }.joined(separator: "\n"),
+        screenshotBase64: "abc=="
+    )
+    let result = ctx.truncatingTree(maxLines: 3)
+    #expect(result.screenshotBase64 == "abc==")
+}
+
 @Test func screenshotFallback_treeEmpty_contentBlocksHasImageOnly() {
     let ctx = UIContext(accessibilityTree: nil, screenshotBase64: "iVBORw0KGgo=")
     let blocks = ctx.contentBlocks()

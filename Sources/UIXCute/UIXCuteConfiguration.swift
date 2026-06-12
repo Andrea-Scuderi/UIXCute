@@ -30,6 +30,15 @@ public struct UIXCuteConfiguration: Sendable {
     /// corrective messages) before the loop gives up and throws. Prevents a confused model from
     /// looping indefinitely on a hallucinated element. Set to `0` to disable the guard.
     public var maxConsecutiveToolFailures: Int
+    /// When non-nil, the accessibility tree sent to the model is truncated to this many lines.
+    /// Lines beyond the limit are replaced with a trailing "… N more lines" marker.
+    /// Recommended value for small models: ~300. `nil` = no limit (default).
+    public var maxAccessibilityTreeLines: Int?
+    /// When non-nil, the conversation history passed to `converse()` is capped to this many
+    /// assistant↔tool-result message pairs, always keeping the first (goal) message.
+    /// Older middle messages are replaced with a single placeholder to stay within `num_ctx`.
+    /// `nil` = no limit (default).
+    public var maxHistoryMessagePairs: Int?
     /// When `true`, logs each LLM request/response and tool dispatch to the system log
     /// (subsystem "UIXCute", category "AgentLoop"). View with Console.app or
     /// `log stream --predicate 'subsystem == "UIXCute"' --level debug`.
@@ -50,6 +59,8 @@ public struct UIXCuteConfiguration: Sendable {
         perceptionMode: PerceptionMode = .accessibilityTree,
         screenshotMaxDimension: Int? = 1024,
         maxConsecutiveToolFailures: Int = 3,
+        maxAccessibilityTreeLines: Int? = nil,
+        maxHistoryMessagePairs: Int? = nil,
         enableLogging: Bool = false,
         logFileURL: URL? = nil
     ) {
@@ -62,6 +73,8 @@ public struct UIXCuteConfiguration: Sendable {
         self.perceptionMode = perceptionMode
         self.screenshotMaxDimension = screenshotMaxDimension
         self.maxConsecutiveToolFailures = maxConsecutiveToolFailures
+        self.maxAccessibilityTreeLines = maxAccessibilityTreeLines
+        self.maxHistoryMessagePairs = maxHistoryMessagePairs
         self.enableLogging = enableLogging
         self.logFileURL = logFileURL
     }

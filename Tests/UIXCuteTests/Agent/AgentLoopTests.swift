@@ -208,6 +208,65 @@ private struct FakeError: Error, LocalizedError {
 
 // MARK: - AgentLoop integration test
 
+// MARK: - cappingHistory tests
+
+@Test func cappingHistory_nilLimit_returnsUnchanged() {
+    let history = makeHistory(pairs: 10)
+    let result = cappingHistory(history, maxMessagePairs: nil)
+    #expect(result.count == history.count)
+}
+
+@Test func cappingHistory_withinLimit_returnsUnchanged() {
+    let history = makeHistory(pairs: 3)   // 1 goal + 6 tail messages
+    let result = cappingHistory(history, maxMessagePairs: 5)
+    #expect(result.count == history.count)
+}
+
+@Test func cappingHistory_exceedsLimit_keepsGoalAndTail() {
+    let history = makeHistory(pairs: 8)   // 1 goal + 16 tail messages
+    let result = cappingHistory(history, maxMessagePairs: 3)
+    // Should be: goal + placeholder + 6 tail messages = 8
+    #expect(result.count == 8)
+    // First message is the original goal
+    guard case .text(let goal) = result[0].content[0] else { Issue.record("Expected goal"); return }
+    #expect(goal.contains("goal"))
+    // Second message is the placeholder
+    guard case .text(let placeholder) = result[1].content[0] else { Issue.record("Expected placeholder"); return }
+    #expect(placeholder == cappedHistoryPlaceholder)
+    // Last message is the most recent tool-result (user) message — content[0] is .toolResult
+    guard case .toolResult(_, let innerContent, _) = result.last?.content[0],
+          case .text(let last) = innerContent.first else { Issue.record("Expected last"); return }
+    #expect(last.contains("turn 8"))
+}
+
+@Test func cappingHistory_exactlyAtLimit_returnsUnchanged() {
+    let history = makeHistory(pairs: 5)   // 1 goal + 10 tail messages
+    let result = cappingHistory(history, maxMessagePairs: 5)
+    #expect(result.count == history.count)
+}
+
+@Test func cappingHistory_zeroLimit_returnsUnchanged() {
+    let history = makeHistory(pairs: 10)
+    let result = cappingHistory(history, maxMessagePairs: 0)
+    #expect(result.count == history.count)
+}
+
+/// Builds a synthetic history: one goal message followed by `pairs` assistant+user pairs.
+private func makeHistory(pairs: Int) -> [ConversationMessage] {
+    var msgs: [ConversationMessage] = [
+        ConversationMessage(role: .user, content: [.text("goal")])
+    ]
+    for i in 1...max(1, pairs) {
+        msgs.append(ConversationMessage(role: .assistant, content: [
+            .toolUse(id: "t\(i)", name: "tap", input: ["label": "btn\(i)"])
+        ]))
+        msgs.append(ConversationMessage(role: .user, content: [
+            .toolResult(id: "t\(i)", content: [.text("turn \(i)")], isError: false)
+        ]))
+    }
+    return msgs
+}
+
 // MARK: - System prompt content
 
 @Test func systemPrompt_containsJudgingSuccessGuidance() {
