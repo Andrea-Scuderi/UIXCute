@@ -2,7 +2,7 @@ import Foundation
 import os
 
 /// System prompt injected at the start of every conversation.
-private let systemPrompt = """
+let systemPrompt = """
 You are an expert iOS QA engineer performing automated UI testing using XCUIAutomation.
 Your job is to interact with an iOS app and complete the test goal described by the user.
 
@@ -24,19 +24,21 @@ Guidelines:
 - For assertion tasks: evaluate the condition against the current UI context and call `terminate` immediately.
 - NEVER repeat an action you have already performed successfully.
 
+Judging success:
+- When you tap a navigating control (Sign In, Log Out, Submit, Confirm, Back), that button
+  will DISAPPEAR from the next UI state — this is normal and means the action SUCCEEDED.
+  Never call terminate(success: false) just because an element you just tapped is no longer
+  visible; instead read what screen appeared and judge against the goal.
+- Judge success against the LITERAL goal text. Do not invent screen names or flows that the
+  goal did not mention. For example: if the goal says "log in", any post-login screen
+  (product list, dashboard, home) counts as success — do not demand a specific screen name.
+- If an explicit "Expected result" is provided with the instruction, use that as the sole
+  success criterion; ignore your own assumptions about what the screen should look like.
+
 Entering text:
 - To fill a `TextField` or `SecureTextField`, ALWAYS use `typeText` — never `tap`.
   Pass the field's `identifier` (preferred) or `label` plus the `text` to type.
-  Example: typeText(identifier: "email_field", text: "user@example.com")
-  Example: typeText(identifier: "password_field", text: "secret123")
 - Use `tap` only for Buttons, Cells, Tabs, and other non-text interactive elements.
-
-Accessibility tree format:
-  Each line shows: Element type, identifier (if any), label (if any), value (if any).
-  Examples:
-    Button,          id="login_button",   label="Sign In"
-    TextField,       id="email_field",    placeholderValue="Email"
-    SecureTextField, id="password_field", placeholderValue="Password"
 """
 
 /// Core agentic loop — drives the conversation with Bedrock and dispatches tool calls.
@@ -99,9 +101,23 @@ actor AgentLoop: AgentLoopProtocol {
     /// Execute a single user instruction (step-by-step mode).
     @discardableResult
     func step(_ instruction: String) async throws -> AgentExecutionReport {
+        try await step(instruction, expecting: nil)
+    }
+
+    /// Execute a single user instruction with an explicit success criterion.
+    ///
+    /// Use this when the default success heuristic is ambiguous — e.g. when tapping a button
+    /// navigates away so the button disappears, or when the post-action screen name differs
+    /// from what a small model might expect.
+    ///
+    /// ```swift
+    /// try await agent.step("Tap Sign Out", expecting: "The login screen is visible")
+    /// ```
+    @discardableResult
+    func step(_ instruction: String, expecting successCriterion: String?) async throws -> AgentExecutionReport {
         resetTrace()
         let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
-        let header = """
+        var header = """
             Carry out the following instruction, then call terminate.
             Instruction: \(instruction)
 
@@ -115,9 +131,11 @@ actor AgentLoop: AgentLoopProtocol {
             - Call terminate(success: true) once everything is done and the UI confirms it.
             - Call terminate(success: false, reason: <why>) only if an element cannot be found \
             or an action had no effect after one scroll-and-retry.
-
-            Current UI state:
             """
+        if let criterion = successCriterion {
+            header += "\n- Expected result: \(criterion)"
+        }
+        header += "\n\nCurrent UI state:"
         let userMessage = ConversationMessage(
             role: .user,
             content: userContent(header: header, context: context)

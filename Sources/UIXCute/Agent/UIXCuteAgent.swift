@@ -115,6 +115,33 @@ public actor UIXCuteAgent {
         try await loop.step(instruction)
     }
 
+    /// Execute one discrete natural language instruction with an explicit success criterion.
+    ///
+    /// Use this when the default success heuristic is ambiguous — for example when tapping a
+    /// button navigates away (so the button disappears) or when the post-action screen name
+    /// differs from what a small local model might assume.
+    ///
+    /// ```swift
+    /// try await agent.step("Tap Sign Out", expecting: "The login screen is visible")
+    /// try await agent.step(#"Log in with user@example.com / password123"#,
+    ///                       expecting: "The Products screen is visible")
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - instruction: A single action to perform.
+    ///   - expecting: A natural language description of the expected post-action state.
+    ///                The model uses this as the sole success criterion.
+    /// - Returns: Execution trace for this step.
+    /// - Throws: `UIXCuteError` if the instruction cannot be completed.
+    @discardableResult
+    public func step(_ instruction: String, expecting successCriterion: String) async throws -> AgentExecutionReport {
+        if let agentLoop = loop as? AgentLoop {
+            return try await agentLoop.step(instruction, expecting: successCriterion)
+        }
+        // Fallback for custom AgentLoopProtocol implementations: append the criterion inline.
+        return try await loop.step("\(instruction)\nExpected result: \(successCriterion)")
+    }
+
     /// Verify that a condition is true in the current UI state.
     ///
     /// Returns an `AgentExecutionReport` describing how the assertion was evaluated.

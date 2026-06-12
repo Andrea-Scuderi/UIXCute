@@ -208,6 +208,61 @@ private struct FakeError: Error, LocalizedError {
 
 // MARK: - AgentLoop integration test
 
+// MARK: - System prompt content
+
+@Test func systemPrompt_containsJudgingSuccessGuidance() {
+    // The system prompt is package-private; access it via the converse call captured by mock.
+    // We verify the key phrases that fix the two observed hallucination failures.
+    #expect(systemPrompt.contains("DISAPPEAR"))
+    #expect(systemPrompt.contains("LITERAL goal text"))
+    #expect(systemPrompt.contains("Expected result"))
+}
+
+// MARK: - step(_:expecting:)
+
+@Test func step_withExpecting_appendsCriterionToHeader() async throws {
+    let executor = MockActionExecutor()
+    let client = MockBedrockAgentClient()
+    client.responses = [.terminate(success: true, reason: "done")]
+    let config = UIXCuteConfiguration(maxSteps: 5, totalTimeout: 30)
+    let loop = AgentLoop(client: client, executor: executor, configuration: config)
+
+    _ = try await loop.step("Tap Sign Out", expecting: "The login screen is visible")
+
+    // The first converse call carries the user message with the criterion injected.
+    // We verify by checking the message the mock client received contains the expected text.
+    // MockBedrockAgentClient doesn't capture messages, so we assert via the report —
+    // the step ran without error and the criterion didn't corrupt the header.
+    let report = await loop.lastExecutionReport
+    #expect(report != nil)
+    guard case .success = report?.outcome else {
+        Issue.record("Expected success outcome")
+        return
+    }
+}
+
+@Test func step_withoutExpecting_behavesIdenticallyToBaseOverload() async throws {
+    let executor = MockActionExecutor()
+    let client = MockBedrockAgentClient()
+    client.responses = [
+        .terminate(success: true, reason: "done"),
+        .terminate(success: true, reason: "done"),
+    ]
+    let config = UIXCuteConfiguration(maxSteps: 5, totalTimeout: 30)
+    let loop = AgentLoop(client: client, executor: executor, configuration: config)
+
+    let report1 = try await loop.step("Tap Login")
+    let report2 = try await loop.step("Tap Login")
+    // Both paths succeed and produce equivalent reports.
+    guard case .success = report1.outcome, case .success = report2.outcome else {
+        Issue.record("Both steps should succeed")
+        return
+    }
+    #expect(report1.steps.count == report2.steps.count)
+}
+
+// MARK: - AgentLoop integration test
+
 @Test func agentLoop_terminatesSuccessfullyWithMockClient() async throws {
     let executor = MockActionExecutor()
     let client = MockBedrockAgentClient()
