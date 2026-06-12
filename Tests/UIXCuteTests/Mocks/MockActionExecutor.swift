@@ -18,10 +18,13 @@ final class MockActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     var recordedCalls: [Call] = []
     var contextResponses: [UIContext] = []
     var waitForElementResult: Bool = true
+    /// When non-nil, `tap` throws this error instead of succeeding.
+    var tapError: Error?
     private var contextIndex = 0
 
     func tap(identifier: String?, label: String?, elementType: String?) async throws {
         recordedCalls.append(.init(kind: .tap(identifier: identifier, label: label, elementType: elementType)))
+        if let error = tapError { throw error }
     }
 
     func typeText(_ text: String, identifier: String?, label: String?, clearFirst: Bool) async throws {

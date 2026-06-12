@@ -26,6 +26,10 @@ public struct UIXCuteConfiguration: Sendable {
     /// with little accuracy loss. Only affects perception modes that capture a screenshot.
     /// Set to `nil` to send full-resolution screenshots.
     public var screenshotMaxDimension: Int?
+    /// Maximum number of consecutive failed tool actions (element-not-found errors converted to
+    /// corrective messages) before the loop gives up and throws. Prevents a confused model from
+    /// looping indefinitely on a hallucinated element. Set to `0` to disable the guard.
+    public var maxConsecutiveToolFailures: Int
     /// When `true`, logs each LLM request/response and tool dispatch to the system log
     /// (subsystem "UIXCute", category "AgentLoop"). View with Console.app or
     /// `log stream --predicate 'subsystem == "UIXCute"' --level debug`.
@@ -45,6 +49,7 @@ public struct UIXCuteConfiguration: Sendable {
         captureSettleTimeout: TimeInterval = 1.0,
         perceptionMode: PerceptionMode = .accessibilityTree,
         screenshotMaxDimension: Int? = 1024,
+        maxConsecutiveToolFailures: Int = 3,
         enableLogging: Bool = false,
         logFileURL: URL? = nil
     ) {
@@ -56,6 +61,7 @@ public struct UIXCuteConfiguration: Sendable {
         self.captureSettleTimeout = captureSettleTimeout
         self.perceptionMode = perceptionMode
         self.screenshotMaxDimension = screenshotMaxDimension
+        self.maxConsecutiveToolFailures = maxConsecutiveToolFailures
         self.enableLogging = enableLogging
         self.logFileURL = logFileURL
     }

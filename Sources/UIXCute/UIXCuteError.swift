@@ -17,6 +17,8 @@ public enum UIXCuteError: Error, Sendable {
     case agentTerminatedWithFailure(reason: String)
     /// A required parameter was missing from a tool call payload.
     case malformedToolInput(tool: String, detail: String)
+    /// The agent produced N consecutive failed actions (element-not-found), hitting the configured limit.
+    case consecutiveToolFailuresExceeded(count: Int)
 }
 
 extension UIXCuteError: LocalizedError {
@@ -38,6 +40,8 @@ extension UIXCuteError: LocalizedError {
             return "UIXCute: agent reported failure — \(reason)"
         case .malformedToolInput(let tool, let detail):
             return "UIXCute: malformed input for tool '\(tool)' — \(detail)"
+        case .consecutiveToolFailuresExceeded(let count):
+            return "UIXCute: agent produced \(count) consecutive failed actions — giving up."
         }
     }
 }

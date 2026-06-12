@@ -1,5 +1,11 @@
 import Testing
+import Foundation
 @testable import UIXCute
+
+private struct FakeError: Error, LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
 
 // MARK: - droppingStaleScreenshots tests
 
@@ -210,6 +216,45 @@ import Testing
     let loop = AgentLoop(client: client, executor: executor, configuration: config)
     try await loop.run(goal: "Tap login and verify success")
     #expect(client.callCount == 1)
+}
+
+@Test func agentLoop_xcuiError_convertsToCorrectiveToolResult() async throws {
+    // A single failed tap must not throw — it must return a corrective message so the
+    // model gets a chance to self-correct. Only after maxConsecutiveToolFailures does it throw.
+    let executor = MockActionExecutor()
+    executor.tapError = UIXCuteError.xcuiError(underlying: FakeError(message: "Element not found"))
+    let client = MockBedrockAgentClient()
+    // Model taps (fails → corrective), then terminates successfully.
+    client.responses = [
+        .toolUse(id: "t1", name: "tap", input: ["label": "Login"]),
+        .terminate(success: true, reason: "done"),
+    ]
+    let config = UIXCuteConfiguration(maxSteps: 10, totalTimeout: 30, maxConsecutiveToolFailures: 3)
+    let loop = AgentLoop(client: client, executor: executor, configuration: config)
+
+    // Should not throw: one failed tap is within the limit.
+    let report = try await loop.run(goal: "Tap login")
+    guard case .success = report.outcome else {
+        Issue.record("Expected success, got \(report.outcome)")
+        return
+    }
+    // The tap step should have a resultSummary starting with "Action failed:"
+    let tapStep = report.steps.first { $0.toolName == "tap" }
+    #expect(tapStep?.resultSummary.hasPrefix("Action failed:") == true)
+}
+
+@Test func agentLoop_consecutiveFailuresExceedLimit_throws() async throws {
+    let executor = MockActionExecutor()
+    executor.tapError = UIXCuteError.xcuiError(underlying: FakeError(message: "not found"))
+    let client = MockBedrockAgentClient()
+    // Model keeps tapping (all fail) — should hit the limit and throw.
+    client.responses = Array(repeating: .toolUse(id: "t1", name: "tap", input: ["label": "X"]), count: 10)
+    let config = UIXCuteConfiguration(maxSteps: 10, totalTimeout: 30, maxConsecutiveToolFailures: 3)
+    let loop = AgentLoop(client: client, executor: executor, configuration: config)
+
+    await #expect(throws: UIXCuteError.self) {
+        try await loop.run(goal: "Tap X")
+    }
 }
 
 @Test func agentLoop_autoCapturesContextAfterAction() async throws {

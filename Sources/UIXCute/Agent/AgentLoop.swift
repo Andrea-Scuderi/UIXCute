@@ -54,6 +54,10 @@ actor AgentLoop: AgentLoopProtocol {
     private var runStartTime: Date = Date()
     private var totalInputTokens: Int = 0
     private var totalOutputTokens: Int = 0
+    private var consecutiveToolFailures: Int = 0
+    /// Set by `executeToolCall` to signal whether the most recent call converted a `xcuiError`
+    /// into a corrective tool result rather than performing a real action.
+    private var lastToolCallWasFailure: Bool = false
     private(set) var lastExecutionReport: AgentExecutionReport?
 
     init(
@@ -155,6 +159,8 @@ actor AgentLoop: AgentLoopProtocol {
         runStartTime = Date()
         totalInputTokens = 0
         totalOutputTokens = 0
+        consecutiveToolFailures = 0
+        lastToolCallWasFailure = false
     }
 
     private func runLoop(goal: String) async throws -> AgentExecutionReport {
@@ -268,6 +274,7 @@ actor AgentLoop: AgentLoopProtocol {
 
                 switch result {
                 case .terminate(let success, let reason):
+                    consecutiveToolFailures = 0
                     let summary = success ? "Test terminated successfully." : "Test terminated: \(reason)"
                     toolResultContents.append(.toolResult(id: call.id, content: [.text(summary)], isError: !success))
                     history.append(ConversationMessage(role: .user, content: toolResultContents))
@@ -277,6 +284,15 @@ actor AgentLoop: AgentLoopProtocol {
                         throw UIXCuteError.agentTerminatedWithFailure(reason: reason)
                     }
                 case .success(let contents):
+                    if lastToolCallWasFailure {
+                        consecutiveToolFailures += 1
+                        let limit = configuration.maxConsecutiveToolFailures
+                        if limit > 0 && consecutiveToolFailures >= limit {
+                            throw UIXCuteError.consecutiveToolFailuresExceeded(count: consecutiveToolFailures)
+                        }
+                    } else {
+                        consecutiveToolFailures = 0
+                    }
                     // Auto-append fresh UI state so the model observes the post-action screen
                     // without spending a turn on `getContext`. `getContext` already includes it.
                     var resultContents = contents
@@ -330,13 +346,27 @@ actor AgentLoop: AgentLoopProtocol {
 
     private func executeToolCall(_ call: ToolCall) async throws -> ToolExecutionResult {
         guard let tool = tools[call.name] else {
+            lastToolCallWasFailure = false
             return .success([.text("Unknown tool '\(call.name)' — skipping.")])
         }
         do {
-            return try await tool.execute(input: call.input, executor: executor)
+            let result = try await tool.execute(input: call.input, executor: executor)
+            lastToolCallWasFailure = false
+            return result
         } catch let error as UIXCuteError {
+            // xcuiError (element not found) → corrective message so the model can self-correct on
+            // the next turn instead of aborting the run. Auto-context appends the fresh tree.
+            // All other UIXCuteErrors (terminate, timeout, assertion) still propagate.
+            if case .xcuiError(let underlying) = error {
+                lastToolCallWasFailure = true
+                return .success([.text(
+                    "Action failed: \(underlying.localizedDescription). " +
+                    "Re-read the current UI state below and choose a different element or approach."
+                )])
+            }
             throw error
         } catch {
+            lastToolCallWasFailure = false
             return .success([.text("Tool '\(call.name)' error: \(error.localizedDescription)")])
         }
     }

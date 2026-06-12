@@ -36,7 +36,15 @@ public struct TypeTextTool: UITool {
         }
         let identifier = input["identifier"] as? String
         let label = input["label"] as? String
-        let clearFirst = (input["clearFirst"] as? Bool) ?? false
+        // Accept Bool or "true"/"false" string — small models occasionally emit the string form.
+        let clearFirst: Bool
+        if let b = input["clearFirst"] as? Bool {
+            clearFirst = b
+        } else if let s = input["clearFirst"] as? String {
+            clearFirst = s.lowercased() == "true"
+        } else {
+            clearFirst = false
+        }
 
         try await executor.typeText(text, identifier: identifier, label: label, clearFirst: clearFirst)
         return .success([.text("Typed '\(text)' into field (identifier=\(identifier ?? "-"), label=\(label ?? "-"))")])
