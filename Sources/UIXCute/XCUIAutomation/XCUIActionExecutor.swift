@@ -16,6 +16,13 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     /// never hit an alert don't spin up a second app proxy. Only touched on the MainActor.
     private var cachedSpringboard: XCUIApplication?
 
+    /// Set to `true` by `captureContext` whenever the last snapshot included an active
+    /// SpringBoard alert section. `tap()` consults this before falling back to the SpringBoard
+    /// path — if the model was never told an alert was present, the fallback is skipped and the
+    /// normal "element not found" error is thrown instead, preventing a silent wrong-tap on an
+    /// unrelated alert button. Only read/written on the MainActor.
+    private var lastCaptureHadSystemAlert: Bool = false
+
     @MainActor
     private var springboard: XCUIApplication {
         if let cachedSpringboard { return cachedSpringboard }
@@ -48,9 +55,13 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
                 element.tap()
                 return
             }
-            // The app tree has no such element. A system permission alert (rendered by
-            // SpringBoard) may be intercepting touches — its buttons aren't in the app tree.
-            if let alertButton = findInSystemAlert(identifier: identifier, label: label) {
+            // The app tree has no such element. Fall back to SpringBoard only when the last
+            // captured context already showed a system alert — i.e. the model was explicitly
+            // told about it and likely intended to tap one of its buttons. Without this guard
+            // an unrelated alert on screen could be silently dismissed instead of the missing
+            // app element producing the expected "element not found" error.
+            if lastCaptureHadSystemAlert,
+               let alertButton = findInSystemAlert(identifier: identifier, label: label) {
                 alertButton.tap()
                 return
             }
@@ -139,19 +150,22 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
             // model can see and tap its buttons by label. The alert's buttons never appear in
             // the app's own tree; the app elements that *are* in `tree` can't be tapped while
             // the alert is up, so we mark the alert section as the only tappable region.
-            let mergedTree = appendingSystemAlertSection(to: tree)
+            // Record whether an alert was present so tap() can guard its SpringBoard fallback.
+            let activeAlert = activeSystemAlert()
+            lastCaptureHadSystemAlert = activeAlert != nil
+            let mergedTree = appendingSystemAlertSection(to: tree, alert: activeAlert)
 
             return UIContext(accessibilityTree: mergedTree, screenshotBase64: screenshot)
         }
     }
 
-    /// If a SpringBoard system alert is on screen, returns `tree` with a clearly delimited
+    /// If `alert` is non-nil, returns `tree` with a clearly delimited
     /// `## System Alert (SpringBoard)` section appended (listing the alert's tappable buttons).
-    /// Returns `tree` unchanged when no alert is present. Builds a fresh string even when
+    /// Returns `tree` unchanged when `alert` is nil. Builds a fresh string even when
     /// `tree` is nil (e.g. `.screenshotOnly`) so the model still gets the button labels.
     @MainActor
-    private func appendingSystemAlertSection(to tree: String?) -> String? {
-        guard let alert = activeSystemAlert() else { return tree }
+    private func appendingSystemAlertSection(to tree: String?, alert: XCUIElement?) -> String? {
+        guard let alert else { return tree }
         let alertTree = XCUIAccessibilityParser.parse(element: alert)
         let section = """
             ## System Alert (SpringBoard)
