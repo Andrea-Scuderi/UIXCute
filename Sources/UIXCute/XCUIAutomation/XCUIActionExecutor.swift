@@ -120,7 +120,7 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     }
 
     func captureContext(perceptionMode: PerceptionMode) async throws -> UIContext {
-        await waitForUISettle()
+        await waitForUISettle(perceptionMode: perceptionMode)
         return await MainActor.run {
             let tree: String?
             let screenshot: String?
@@ -207,21 +207,33 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
 
     /// Waits for the UI to stop changing before the caller captures context.
     ///
-    /// Each `AccessibilityCapture.capture` triggers `snapshot()`, which carries XCUITest's automatic
-    /// idle synchronization (waits for the main run loop to quiesce) for free. On top of that, this
-    /// compares consecutive accessibility trees to catch in-flight animations that idle sync misses
-    /// (e.g. a navigation push still animating). Returns as soon as two snapshots match, so a static
-    /// screen costs a single poll interval; bails after `settleTimeout`. The tree is used purely as a
-    /// motion signal here — it is not retained — so this works even in `.screenshotOnly` mode.
-    private func waitForUISettle() async {
+    /// Compares consecutive snapshots and returns as soon as two match, so a static screen costs
+    /// one poll interval. Bails after `settleTimeout`.
+    ///
+    /// The motion signal varies by perception mode:
+    /// - `.screenshotOnly` — compares screenshots; avoids `app.snapshot()` which the caller
+    ///   explicitly opted out of by choosing this mode.
+    /// - All other modes — compares accessibility trees (each triggers `app.snapshot()` for free
+    ///   via XCUITest idle synchronization, catching in-flight animations).
+    private func waitForUISettle(perceptionMode: PerceptionMode) async {
         guard settleTimeout > 0 else { return }
         let deadline = Date().addingTimeInterval(settleTimeout)
-        var previous = await MainActor.run { AccessibilityCapture.capture(from: app) }
-        while Date() < deadline {
-            try? await Task.sleep(nanoseconds: UInt64(Self.settlePollInterval * 1_000_000_000))
-            let current = await MainActor.run { AccessibilityCapture.capture(from: app) }
-            if current == previous { return }
-            previous = current
+        if perceptionMode == .screenshotOnly {
+            var previous = await MainActor.run { ScreenshotCapture.captureBase64(maxDimension: screenshotMaxDimension) }
+            while Date() < deadline {
+                try? await Task.sleep(nanoseconds: UInt64(Self.settlePollInterval * 1_000_000_000))
+                let current = await MainActor.run { ScreenshotCapture.captureBase64(maxDimension: screenshotMaxDimension) }
+                if current == previous { return }
+                previous = current
+            }
+        } else {
+            var previous = await MainActor.run { AccessibilityCapture.capture(from: app) }
+            while Date() < deadline {
+                try? await Task.sleep(nanoseconds: UInt64(Self.settlePollInterval * 1_000_000_000))
+                let current = await MainActor.run { AccessibilityCapture.capture(from: app) }
+                if current == previous { return }
+                previous = current
+            }
         }
     }
 
