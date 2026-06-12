@@ -158,8 +158,7 @@ final class DemoAppUITests: XCTestCase {
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, "Navigate to the Profile tab")
         try await step(agent, "Tap Track Order")
-        try await step(agent, "Tap the Allow Location Access button")
-        try await step(agent, #"Tap "Allow Once" to grant location access"#)
+        try await step(agent, #"Tap the Allow Location Access button, Allow Once"#)
         try await assert(agent, "A map is visible showing the delivery location")
     }
 
