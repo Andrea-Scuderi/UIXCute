@@ -281,6 +281,44 @@ struct OllamaAgentClientTests {
         }
     }
 
+    @Test("toolsNotSupported body on HTTP 4xx throws toolsNotSupported")
+    func toolsNotSupportedBodyOn4xxThrows() async throws {
+        let client = makeClient(model: "llama3.2")
+        respond(with: #"{"error":"model 'llama3.2' does not support tools"}"#, statusCode: 400)
+
+        do {
+            _ = try await client.converse(system: "sys", messages: [], tools: [])
+            Issue.record("Expected throw")
+        } catch UIXCuteError.llmError(let underlying) {
+            #expect(underlying is OllamaClientError)
+            if case .toolsNotSupported = underlying as? OllamaClientError { } else {
+                Issue.record("Expected toolsNotSupported, got \(underlying)")
+            }
+        } catch {
+            Issue.record("Unexpected error type: \(error)")
+        }
+    }
+
+    @Test("toolsNotSupported body on HTTP 200 throws toolsNotSupported")
+    func toolsNotSupportedBodyOn200Throws() async throws {
+        // Some Ollama versions return 200 with {"error": "model X does not support tools"}
+        // instead of a 4xx. The fix ensures this path also raises toolsNotSupported.
+        let client = makeClient(model: "llama3.2")
+        respond(with: #"{"error":"model 'llama3.2' does not support tools"}"#, statusCode: 200)
+
+        do {
+            _ = try await client.converse(system: "sys", messages: [], tools: [])
+            Issue.record("Expected throw")
+        } catch UIXCuteError.llmError(let underlying) {
+            #expect(underlying is OllamaClientError)
+            if case .toolsNotSupported = underlying as? OllamaClientError { } else {
+                Issue.record("Expected toolsNotSupported, got \(underlying)")
+            }
+        } catch {
+            Issue.record("Unexpected error type: \(error)")
+        }
+    }
+
     // MARK: Integration with AgentLoop
 
     @Test("AgentLoop with OllamaAgentClient terminates successfully")

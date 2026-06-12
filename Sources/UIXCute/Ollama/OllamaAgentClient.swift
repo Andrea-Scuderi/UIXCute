@@ -35,14 +35,20 @@ public final class OllamaAgentClient: LLMClientProtocol {
 
         do {
             let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                let body = String(data: data, encoding: .utf8) ?? "(unreadable)"
-                if body.contains("does not support tools") {
-                    throw UIXCuteError.llmError(underlying: OllamaClientError.toolsNotSupported(model: model))
-                }
-                throw UIXCuteError.llmError(underlying: OllamaClientError.httpError(statusCode: code, body: body))
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let bodyString = String(data: data, encoding: .utf8) ?? "(unreadable)"
+
+            // Check for "does not support tools" before any status/decode branch — some Ollama
+            // versions return HTTP 200 with {"error": "model X does not support tools"} instead
+            // of a 4xx, so the check must happen regardless of status code.
+            if bodyString.contains("does not support tools") {
+                throw UIXCuteError.llmError(underlying: OllamaClientError.toolsNotSupported(model: model))
             }
+
+            guard (200..<300).contains(statusCode) else {
+                throw UIXCuteError.llmError(underlying: OllamaClientError.httpError(statusCode: statusCode, body: bodyString))
+            }
+
             let decoded = try JSONDecoder().decode(OllamaChatResponse.self, from: data)
             return parseResponse(decoded)
         } catch let e as UIXCuteError {
