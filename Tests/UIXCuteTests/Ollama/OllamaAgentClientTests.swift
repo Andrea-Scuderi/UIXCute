@@ -319,6 +319,72 @@ struct OllamaAgentClientTests {
         }
     }
 
+    // MARK: Token usage
+
+    @Test("Response with token counts populates tokenUsage")
+    func tokenCountsPopulateTokenUsage() async throws {
+        let client = makeClient()
+        respond(with: #"{"message":{"role":"assistant","content":"ok"},"done_reason":"stop","prompt_eval_count":512,"eval_count":64}"#)
+
+        let result = try await client.converse(system: "sys", messages: [], tools: [])
+        let usage = try #require(result.tokenUsage)
+        #expect(usage.inputTokens == 512)
+        #expect(usage.outputTokens == 64)
+    }
+
+    @Test("Response without token counts leaves tokenUsage nil")
+    func missingTokenCountsLeaveTokenUsageNil() async throws {
+        let client = makeClient()
+        respond(with: #"{"message":{"role":"assistant","content":"ok"},"done_reason":"stop"}"#)
+
+        let result = try await client.converse(system: "sys", messages: [], tools: [])
+        #expect(result.tokenUsage == nil)
+    }
+
+    @Test("Partial token counts (only prompt_eval_count) leave tokenUsage nil")
+    func partialTokenCountsLeaveTokenUsageNil() async throws {
+        let client = makeClient()
+        respond(with: #"{"message":{"role":"assistant","content":"ok"},"done_reason":"stop","prompt_eval_count":128}"#)
+
+        let result = try await client.converse(system: "sys", messages: [], tools: [])
+        #expect(result.tokenUsage == nil)
+    }
+
+    @Test("AgentExecutionReport accumulates token usage across turns")
+    func executionReportAccumulatesTokenUsage() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let ollamaClient = OllamaAgentClient(model: "llama3.2", session: session)
+
+        final class Counter: @unchecked Sendable { var value = 0 }
+        let counter = Counter()
+        MockURLProtocol.requestHandler = { _ in
+            defer { counter.value += 1 }
+            let turnIndex = counter.value
+            let body: String
+            if turnIndex == 0 {
+                body = #"{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"tap","arguments":{"label":"OK"}}}]},"done_reason":"tool_calls","prompt_eval_count":300,"eval_count":20}"#
+            } else {
+                body = #"{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"terminate","arguments":{"success":true,"reason":"done"}}}]},"done_reason":"tool_calls","prompt_eval_count":400,"eval_count":10}"#
+            }
+            let response = HTTPURLResponse(
+                url: URL(string: "http://localhost:11434/api/chat")!,
+                statusCode: 200, httpVersion: nil, headerFields: nil
+            )!
+            return (response, Data(body.utf8))
+        }
+
+        let executor = MockActionExecutor()
+        let configuration = UIXCuteConfiguration(maxSteps: 5)
+        let loop = AgentLoop(client: ollamaClient, executor: executor, configuration: configuration)
+
+        let report = try await loop.run(goal: "Tap OK")
+        let usage = try #require(report.totalTokenUsage)
+        #expect(usage.inputTokens == 700)
+        #expect(usage.outputTokens == 30)
+    }
+
     // MARK: Integration with AgentLoop
 
     @Test("AgentLoop with OllamaAgentClient terminates successfully")

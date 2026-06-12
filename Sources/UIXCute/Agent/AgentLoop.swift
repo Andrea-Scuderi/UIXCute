@@ -52,6 +52,8 @@ actor AgentLoop: AgentLoopProtocol {
     private var executionSteps: [ToolExecutionStep] = []
     private var stepCounter: Int = 0
     private var runStartTime: Date = Date()
+    private var totalInputTokens: Int = 0
+    private var totalOutputTokens: Int = 0
     private(set) var lastExecutionReport: AgentExecutionReport?
 
     init(
@@ -151,6 +153,8 @@ actor AgentLoop: AgentLoopProtocol {
         executionSteps = []
         stepCounter = 0
         runStartTime = Date()
+        totalInputTokens = 0
+        totalOutputTokens = 0
     }
 
     private func runLoop(goal: String) async throws -> AgentExecutionReport {
@@ -172,11 +176,15 @@ actor AgentLoop: AgentLoopProtocol {
     }
 
     private func buildReport(goal: String, outcome: AgentExecutionReport.Outcome) -> AgentExecutionReport {
-        AgentExecutionReport(
+        let usage: TokenUsage? = totalInputTokens > 0 || totalOutputTokens > 0
+            ? TokenUsage(inputTokens: totalInputTokens, outputTokens: totalOutputTokens)
+            : nil
+        return AgentExecutionReport(
             goal: goal,
             steps: executionSteps,
             outcome: outcome,
-            duration: Date().timeIntervalSince(runStartTime)
+            duration: Date().timeIntervalSince(runStartTime),
+            totalTokenUsage: usage
         )
     }
 
@@ -204,6 +212,11 @@ actor AgentLoop: AgentLoopProtocol {
                 messages: outgoing,
                 tools: tools.values.map { $0.definition }
             )
+            if let usage = response.tokenUsage {
+                totalInputTokens += usage.inputTokens
+                totalOutputTokens += usage.outputTokens
+                log("[step \(steps)] tokens: in=\(usage.inputTokens) out=\(usage.outputTokens) (run total: in=\(totalInputTokens) out=\(totalOutputTokens))")
+            }
             let responseText = response.content.compactMap {
                 if case .text(let t) = $0, !t.isEmpty { return t } else { return nil }
             }.joined(separator: " ")

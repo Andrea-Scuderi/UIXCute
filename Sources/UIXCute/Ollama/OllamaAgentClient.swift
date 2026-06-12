@@ -157,7 +157,11 @@ private func parseResponse(_ response: OllamaChatResponse) -> AgentTurnResult {
     default:           stopReason = response.message.toolCalls?.isEmpty == false ? .toolUse : .other
     }
 
-    return AgentTurnResult(content: content, toolCalls: toolCalls, stopReason: stopReason)
+    let tokenUsage: TokenUsage? = response.promptEvalCount.flatMap { input in
+        response.evalCount.map { output in TokenUsage(inputTokens: input, outputTokens: output) }
+    }
+
+    return AgentTurnResult(content: content, toolCalls: toolCalls, stopReason: stopReason, tokenUsage: tokenUsage)
 }
 
 // MARK: - Codable request types
@@ -223,6 +227,8 @@ private struct OllamaTool: Encodable {
 private struct OllamaChatResponse: Decodable {
     let message: Message
     let doneReason: String?
+    let promptEvalCount: Int?
+    let evalCount: Int?
 
     struct Message: Decodable {
         let role: String
@@ -247,6 +253,8 @@ private struct OllamaChatResponse: Decodable {
     enum CodingKeys: String, CodingKey {
         case message
         case doneReason = "done_reason"
+        case promptEvalCount = "prompt_eval_count"
+        case evalCount = "eval_count"
     }
 }
 
