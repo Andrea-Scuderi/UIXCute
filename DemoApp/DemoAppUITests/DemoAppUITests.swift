@@ -148,8 +148,7 @@ final class DemoAppUITests: XCTestCase {
         let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, "Navigate to the Profile tab")
-        try await step(agent, "Tap Sign Out")
-        try await assert(agent, "The login screen is shown")
+        try await step(agent, "Tap Sign Out", expecting: "The login screen is visible")
     }
 
     func testTrackOrderRequestsLocationAndShowsMap() async throws {
@@ -158,8 +157,7 @@ final class DemoAppUITests: XCTestCase {
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, "Navigate to the Profile tab")
         try await step(agent, "Tap Track Order")
-        try await step(agent, #"Tap the Allow Location Access button, Allow Once"#)
-        try await assert(agent, "A map is visible showing the delivery location")
+        try await step(agent, #"Tap the Allow Location Access button, Allow Once"#, expecting: "A map is visible showing the delivery location")
     }
 
     // MARK: - Agent helpers
@@ -177,6 +175,16 @@ final class DemoAppUITests: XCTestCase {
     private func step(_ agent: UIXCuteAgent, _ instruction: String) async throws {
         do {
             let report = try await agent.step(instruction)
+            attachReport(report)
+        } catch {
+            if let report = await agent.lastExecutionReport { attachReport(report) }
+            throw error
+        }
+    }
+
+    private func step(_ agent: UIXCuteAgent, _ instruction: String, expecting: String) async throws {
+        do {
+            let report = try await agent.step(instruction, expecting: expecting)
             attachReport(report)
         } catch {
             if let report = await agent.lastExecutionReport { attachReport(report) }
