@@ -319,6 +319,43 @@ struct OllamaAgentClientTests {
         }
     }
 
+    // MARK: Request options
+
+    @Test("Default options encode num_ctx=16384 and temperature=0")
+    func defaultOptionsEncodeCorrectly() async throws {
+        let client = makeClient()
+        respond(with: #"{"message":{"role":"assistant","content":"ok"},"done_reason":"stop"}"#)
+
+        _ = try await client.converse(system: "sys", messages: [], tools: [])
+
+        let data = try #require(MockURLProtocol.lastRequestBody)
+        let json = try #require(try? JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let options = try #require(json["options"] as? [String: Any])
+        #expect(options["num_ctx"] as? Int == 16384)
+        #expect(options["temperature"] as? Double == 0)
+        #expect(json["keep_alive"] as? String == "10m")
+        #expect(json["stream"] as? Bool == false)
+    }
+
+    @Test("Custom options are forwarded to the request body")
+    func customOptionsAreForwarded() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let customOptions = OllamaOptions(numCtx: 8192, temperature: 0.2, keepAlive: "5m")
+        let client = OllamaAgentClient(model: "llama3.2", options: customOptions, session: session)
+        respond(with: #"{"message":{"role":"assistant","content":"ok"},"done_reason":"stop"}"#)
+
+        _ = try await client.converse(system: "sys", messages: [], tools: [])
+
+        let data = try #require(MockURLProtocol.lastRequestBody)
+        let json = try #require(try? JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let options = try #require(json["options"] as? [String: Any])
+        #expect(options["num_ctx"] as? Int == 8192)
+        #expect(options["temperature"] as? Double == 0.2)
+        #expect(json["keep_alive"] as? String == "5m")
+    }
+
     // MARK: Token usage
 
     @Test("Response with token counts populates tokenUsage")

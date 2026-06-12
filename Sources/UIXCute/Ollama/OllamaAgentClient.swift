@@ -3,15 +3,18 @@ import Foundation
 public final class OllamaAgentClient: LLMClientProtocol {
     private let baseURL: URL
     private let model: String
+    private let options: OllamaOptions
     private let session: URLSession
 
     public init(
         baseURL: URL = URL(string: "http://127.0.0.1:11434")!,
         model: String,
+        options: OllamaOptions = OllamaOptions(),
         session: URLSession = .shared
     ) {
         self.baseURL = baseURL
         self.model = model
+        self.options = options
         self.session = session
     }
 
@@ -29,7 +32,9 @@ public final class OllamaAgentClient: LLMClientProtocol {
             model: model,
             messages: ollamaMessages(system: system, messages: messages),
             tools: tools.map(OllamaTool.init),
-            stream: false
+            stream: false,
+            options: OllamaRequestOptions(numCtx: options.numCtx, temperature: options.temperature),
+            keepAlive: options.keepAlive
         )
         request.httpBody = try JSONEncoder().encode(body)
 
@@ -166,11 +171,28 @@ private func parseResponse(_ response: OllamaChatResponse) -> AgentTurnResult {
 
 // MARK: - Codable request types
 
+private struct OllamaRequestOptions: Encodable {
+    let numCtx: Int
+    let temperature: Double
+
+    enum CodingKeys: String, CodingKey {
+        case numCtx = "num_ctx"
+        case temperature
+    }
+}
+
 private struct OllamaChatRequest: Encodable {
     let model: String
     let messages: [OllamaMessage]
     let tools: [OllamaTool]
     let stream: Bool
+    let options: OllamaRequestOptions
+    let keepAlive: String
+
+    enum CodingKeys: String, CodingKey {
+        case model, messages, tools, stream, options
+        case keepAlive = "keep_alive"
+    }
 }
 
 private struct OllamaMessage: Encodable {

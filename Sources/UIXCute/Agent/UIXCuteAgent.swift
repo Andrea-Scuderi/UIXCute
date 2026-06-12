@@ -65,8 +65,8 @@ public actor UIXCuteAgent {
         switch backend {
         case .bedrock:
             client = BedrockAgentClient(modelId: configuration.modelId, region: configuration.region)
-        case .ollama(let baseURL, let model):
-            client = OllamaAgentClient(baseURL: baseURL, model: model)
+        case .ollama(let baseURL, let model, let options):
+            client = OllamaAgentClient(baseURL: baseURL, model: model, options: options)
         }
         let effectiveClient: any LLMClientProtocol
         if let url = configuration.logFileURL {
