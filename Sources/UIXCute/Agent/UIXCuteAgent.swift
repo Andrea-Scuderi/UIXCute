@@ -1,6 +1,7 @@
 #if canImport(XCTest)
 import XCTest
 import Foundation
+import os
 
 /// The public entry point for agentic UI testing.
 ///
@@ -67,10 +68,18 @@ public actor UIXCuteAgent {
         case .ollama(let baseURL, let model):
             client = OllamaAgentClient(baseURL: baseURL, model: model)
         }
-        let effectiveClient: any LLMClientProtocol =
-            configuration.logFileURL.flatMap { url in
-                try? LoggingLLMClient(wrapping: client, logFileURL: url)
-            } ?? client
+        let effectiveClient: any LLMClientProtocol
+        if let url = configuration.logFileURL {
+            do {
+                effectiveClient = try LoggingLLMClient(wrapping: client, logFileURL: url)
+            } catch {
+                Logger(subsystem: "UIXCute", category: "AgentLoop")
+                    .warning("LoggingLLMClient init failed (\(error.localizedDescription, privacy: .public)); logging disabled")
+                effectiveClient = client
+            }
+        } else {
+            effectiveClient = client
+        }
         self.loop = AgentLoop(client: effectiveClient, executor: executor, configuration: configuration)
     }
 
