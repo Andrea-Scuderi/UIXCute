@@ -160,6 +160,46 @@ import Testing
     #expect(b == "Typed text")
 }
 
+@Test func droppingStaleAccessibilityTrees_alertOnlyBlock_trimmedWhenStale() {
+    // .screenshotOnly mode: block contains systemAlertMarker but no accessibilityTreeMarker.
+    let history = [
+        ConversationMessage(role: .user, content: [.text("\(systemAlertMarker)\nButton, label=\"Allow\"")]),
+        ConversationMessage(role: .user, content: [.text("\(systemAlertMarker)\nButton, label=\"Allow Once\"")]),
+    ]
+    let result = droppingStaleAccessibilityTrees(from: history)
+
+    // First (stale) alert block: collapsed to placeholder.
+    guard case .text(let stale) = result[0].content[0] else { Issue.record("Expected text"); return }
+    #expect(!stale.contains("Allow"))
+    #expect(!stale.contains(systemAlertMarker))
+
+    // Latest alert block: kept verbatim.
+    guard case .text(let latest) = result[1].content[0] else { Issue.record("Expected text"); return }
+    #expect(latest.contains("Allow Once"))
+}
+
+@Test func droppingStaleAccessibilityTrees_treeAndAlertBlock_trimmedAsUnit() {
+    // Block has both markers (tree + appended alert section). Splitting on accessibilityTreeMarker
+    // removes the alert section too — they are part of the same snapshot.
+    let treeAndAlert = "\(accessibilityTreeMarker)\nButton, id=\"login\"\n\n\(systemAlertMarker)\nButton, label=\"Allow\""
+    let history = [
+        ConversationMessage(role: .user, content: [.text("Goal: log in\n\n\(treeAndAlert)")]),
+        ConversationMessage(role: .user, content: [.text("\(accessibilityTreeMarker)\nButton, id=\"submit\"")]),
+    ]
+    let result = droppingStaleAccessibilityTrees(from: history)
+
+    // Stale block: header preserved, both tree and alert body dropped.
+    guard case .text(let stale) = result[0].content[0] else { Issue.record("Expected text"); return }
+    #expect(stale.contains("Goal: log in"))
+    #expect(!stale.contains("id=\"login\""))
+    #expect(!stale.contains(systemAlertMarker))
+    #expect(!stale.contains(accessibilityTreeMarker))
+
+    // Latest block: kept verbatim.
+    guard case .text(let latest) = result[1].content[0] else { Issue.record("Expected text"); return }
+    #expect(latest.contains("id=\"submit\""))
+}
+
 // MARK: - AgentLoop integration test
 
 @Test func agentLoop_terminatesSuccessfullyWithMockClient() async throws {

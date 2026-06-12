@@ -377,6 +377,10 @@ private func replacingStaleImage(in block: MessageContent, toReplace: Int, repla
 /// Shared by `AgentLoop.userContent`, `UIContext.contentBlocks`, and the trimming below.
 let accessibilityTreeMarker = "## Accessibility Tree"
 
+/// Marker that prefixes a SpringBoard system-alert section appended by `XCUIActionExecutor`.
+/// Included in context-block counting so stale alert sections are trimmed alongside stale trees.
+let systemAlertMarker = "## System Alert (SpringBoard)"
+
 /// Placeholder substituted for a stale accessibility-tree section.
 private let staleTreePlaceholder = "[earlier UI state removed — see latest accessibility tree below]"
 
@@ -399,7 +403,10 @@ func droppingStaleAccessibilityTrees(from history: [ConversationMessage]) -> [Co
 
 private func treeBlockCount(in block: MessageContent) -> Int {
     switch block {
-    case .text(let t):                   return t.contains(accessibilityTreeMarker) ? 1 : 0
+    case .text(let t):
+        // Count blocks that contain a tree section, an alert section, or both — each snapshot
+        // occupies exactly one block regardless of which markers are present.
+        return (t.contains(accessibilityTreeMarker) || t.contains(systemAlertMarker)) ? 1 : 0
     case .toolResult(_, let nested, _):  return nested.reduce(0) { $0 + treeBlockCount(in: $1) }
     default:                             return 0
     }
@@ -408,10 +415,15 @@ private func treeBlockCount(in block: MessageContent) -> Int {
 private func replacingStaleTree(in block: MessageContent, toReplace: Int, replaced: inout Int) -> MessageContent {
     switch block {
     case .text(let t):
-        guard t.contains(accessibilityTreeMarker), replaced < toReplace else { return block }
+        // Match blocks that carry either a tree section or a SpringBoard alert section (or both).
+        // In .screenshotOnly mode the block may contain only the alert marker (no tree marker).
+        let hasTree = t.contains(accessibilityTreeMarker)
+        let hasAlert = t.contains(systemAlertMarker)
+        guard (hasTree || hasAlert), replaced < toReplace else { return block }
         replaced += 1
-        // Preserve any text before the marker (e.g. the goal header); drop the tree body.
-        let prefix = t.components(separatedBy: accessibilityTreeMarker)[0]
+        // Split on whichever marker comes first so the prefix (e.g. goal header) is preserved.
+        let splitMarker = hasTree ? accessibilityTreeMarker : systemAlertMarker
+        let prefix = t.components(separatedBy: splitMarker)[0]
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return .text(prefix.isEmpty ? staleTreePlaceholder : "\(prefix)\n\n\(staleTreePlaceholder)")
     case .toolResult(let id, let nested, let isError):

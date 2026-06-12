@@ -168,7 +168,7 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
         guard let alert else { return tree }
         let alertTree = XCUIAccessibilityParser.parse(element: alert)
         let section = """
-            ## System Alert (SpringBoard)
+            \(systemAlertMarker)
             Only the buttons below are tappable right now. The app elements above are blocked by \
             this alert — tap one of these by its label to dismiss it.
             \(alertTree)
