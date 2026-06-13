@@ -7,10 +7,43 @@ import Foundation
 final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     private let app: XCUIApplication
     private let stepTimeout: TimeInterval
+    private let settleTimeout: TimeInterval
+    private let screenshotMaxDimension: Int?
 
-    init(app: XCUIApplication, stepTimeout: TimeInterval) {
+    /// Cached SpringBoard handle, used to detect and tap iOS system permission alerts (location,
+    /// camera, notifications, …). These alerts live in a separate process and never appear in
+    /// the app's own accessibility tree. Built on first use (see `springboard`) so runs that
+    /// never hit an alert don't spin up a second app proxy. Only touched on the MainActor.
+    private var cachedSpringboard: XCUIApplication?
+
+    /// Set to `true` by `captureContext` whenever the last snapshot included an active
+    /// SpringBoard alert section. `tap()` consults this before falling back to the SpringBoard
+    /// path — if the model was never told an alert was present, the fallback is skipped and the
+    /// normal "element not found" error is thrown instead, preventing a silent wrong-tap on an
+    /// unrelated alert button. Only read/written on the MainActor.
+    private var lastCaptureHadSystemAlert: Bool = false
+
+    @MainActor
+    private var springboard: XCUIApplication {
+        if let cachedSpringboard { return cachedSpringboard }
+        let proxy = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        cachedSpringboard = proxy
+        return proxy
+    }
+
+    /// Interval between stability checks while waiting for the UI to settle.
+    private static let settlePollInterval: TimeInterval = 0.1
+
+    init(
+        app: XCUIApplication,
+        stepTimeout: TimeInterval,
+        settleTimeout: TimeInterval = 1.0,
+        screenshotMaxDimension: Int? = 1024
+    ) {
         self.app = app
         self.stepTimeout = stepTimeout
+        self.settleTimeout = settleTimeout
+        self.screenshotMaxDimension = screenshotMaxDimension
     }
 
     // MARK: - ActionExecutorProtocol
@@ -18,10 +51,21 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     func tap(identifier: String?, label: String?, elementType: String?) async throws {
         try await MainActor.run {
             let element = findElement(identifier: identifier, label: label, elementType: elementType)
-            guard element.waitForExistence(timeout: stepTimeout) else {
-                throw UIXCuteError.xcuiError(underlying: XCUIError.elementNotFound(identifier: identifier, label: label))
+            if element.waitForExistence(timeout: stepTimeout) {
+                element.tap()
+                return
             }
-            element.tap()
+            // The app tree has no such element. Fall back to SpringBoard only when the last
+            // captured context already showed a system alert — i.e. the model was explicitly
+            // told about it and likely intended to tap one of its buttons. Without this guard
+            // an unrelated alert on screen could be silently dismissed instead of the missing
+            // app element producing the expected "element not found" error.
+            if lastCaptureHadSystemAlert,
+               let alertButton = findInSystemAlert(identifier: identifier, label: label) {
+                alertButton.tap()
+                return
+            }
+            throw UIXCuteError.xcuiError(underlying: XCUIError.elementNotFound(identifier: identifier, label: label))
         }
     }
 
@@ -76,7 +120,8 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     }
 
     func captureContext(perceptionMode: PerceptionMode) async throws -> UIContext {
-        await MainActor.run {
+        await waitForUISettle(perceptionMode: perceptionMode)
+        return await MainActor.run {
             let tree: String?
             let screenshot: String?
 
@@ -86,22 +131,109 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
                 screenshot = nil
             case .screenshotOnly:
                 tree = nil
-                screenshot = ScreenshotCapture.captureBase64()
+                screenshot = ScreenshotCapture.captureBase64(maxDimension: screenshotMaxDimension)
             case .screenshotAndAccessibilityTree:
                 tree = AccessibilityCapture.capture(from: app)
-                screenshot = ScreenshotCapture.captureBase64()
+                screenshot = ScreenshotCapture.captureBase64(maxDimension: screenshotMaxDimension)
             case .screenshotFallback:
                 let captured = AccessibilityCapture.capture(from: app)
                 if captured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     tree = nil
-                    screenshot = ScreenshotCapture.captureBase64()
+                    screenshot = ScreenshotCapture.captureBase64(maxDimension: screenshotMaxDimension)
                 } else {
                     tree = captured
                     screenshot = nil
                 }
             }
 
-            return UIContext(accessibilityTree: tree, screenshotBase64: screenshot)
+            // Surface any active SpringBoard system alert (permission prompts, etc.) so the
+            // model can see and tap its buttons by label. The alert's buttons never appear in
+            // the app's own tree; the app elements that *are* in `tree` can't be tapped while
+            // the alert is up, so we mark the alert section as the only tappable region.
+            // Record whether an alert was present so tap() can guard its SpringBoard fallback.
+            let activeAlert = activeSystemAlert()
+            lastCaptureHadSystemAlert = activeAlert != nil
+            let mergedTree = appendingSystemAlertSection(to: tree, alert: activeAlert)
+
+            return UIContext(accessibilityTree: mergedTree, screenshotBase64: screenshot)
+        }
+    }
+
+    /// If `alert` is non-nil, returns `tree` with a clearly delimited
+    /// `## System Alert (SpringBoard)` section appended (listing the alert's tappable buttons).
+    /// Returns `tree` unchanged when `alert` is nil. Builds a fresh string even when
+    /// `tree` is nil (e.g. `.screenshotOnly`) so the model still gets the button labels.
+    @MainActor
+    private func appendingSystemAlertSection(to tree: String?, alert: XCUIElement?) -> String? {
+        guard let alert else { return tree }
+        let alertTree = XCUIAccessibilityParser.parse(element: alert)
+        let section = """
+            \(systemAlertMarker)
+            Only the buttons below are tappable right now. The app elements above are blocked by \
+            this alert — tap one of these by its label to dismiss it.
+            \(alertTree)
+            """
+        guard let tree, !tree.isEmpty else { return section }
+        return tree + "\n\n" + section
+    }
+
+    /// Returns the active SpringBoard system alert element, or `nil` if none is on screen.
+    /// Uses a synchronous `.exists` check (not `waitForExistence`) to keep capture latency low.
+    @MainActor
+    private func activeSystemAlert() -> XCUIElement? {
+        let alert = springboard.alerts.firstMatch
+        return alert.exists ? alert : nil
+    }
+
+    /// Looks up a button inside the active SpringBoard alert by `identifier` then `label`.
+    /// Returns `nil` when no alert is present or no matching button exists.
+    @MainActor
+    private func findInSystemAlert(identifier: String?, label: String?) -> XCUIElement? {
+        guard let alert = activeSystemAlert() else { return nil }
+        if let id = identifier {
+            let el = alert.descendants(matching: .any).matching(identifier: id).firstMatch
+            if el.exists { return el }
+        }
+        if let lbl = label {
+            let button = alert.buttons[lbl]
+            if button.exists { return button }
+            let el = alert.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", lbl))
+                .firstMatch
+            if el.exists { return el }
+        }
+        return nil
+    }
+
+    /// Waits for the UI to stop changing before the caller captures context.
+    ///
+    /// Compares consecutive snapshots and returns as soon as two match, so a static screen costs
+    /// one poll interval. Bails after `settleTimeout`.
+    ///
+    /// The motion signal varies by perception mode:
+    /// - `.screenshotOnly` — compares screenshots; avoids `app.snapshot()` which the caller
+    ///   explicitly opted out of by choosing this mode.
+    /// - All other modes — compares accessibility trees (each triggers `app.snapshot()` for free
+    ///   via XCUITest idle synchronization, catching in-flight animations).
+    private func waitForUISettle(perceptionMode: PerceptionMode) async {
+        guard settleTimeout > 0 else { return }
+        let deadline = Date().addingTimeInterval(settleTimeout)
+        if perceptionMode == .screenshotOnly {
+            var previous = await MainActor.run { ScreenshotCapture.captureBase64(maxDimension: screenshotMaxDimension) }
+            while Date() < deadline {
+                try? await Task.sleep(nanoseconds: UInt64(Self.settlePollInterval * 1_000_000_000))
+                let current = await MainActor.run { ScreenshotCapture.captureBase64(maxDimension: screenshotMaxDimension) }
+                if current == previous { return }
+                previous = current
+            }
+        } else {
+            var previous = await MainActor.run { AccessibilityCapture.capture(from: app) }
+            while Date() < deadline {
+                try? await Task.sleep(nanoseconds: UInt64(Self.settlePollInterval * 1_000_000_000))
+                let current = await MainActor.run { AccessibilityCapture.capture(from: app) }
+                if current == previous { return }
+                previous = current
+            }
         }
     }
 

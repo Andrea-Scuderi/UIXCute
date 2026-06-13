@@ -1,6 +1,7 @@
 #if canImport(XCTest)
 import XCTest
 import Foundation
+import os
 
 /// The public entry point for agentic UI testing.
 ///
@@ -19,6 +20,11 @@ import Foundation
 /// try await agent.assert("Home screen is visible")
 /// ```
 ///
+/// **Selecting a backend** — use a local Ollama model instead of Bedrock:
+/// ```swift
+/// let agent = UIXCuteAgent(app: app, backend: .ollama(model: "llama3.2"))
+/// ```
+///
 /// **Reading the execution report** — inspect every tool the agent invoked:
 /// ```swift
 /// do {
@@ -33,16 +39,48 @@ import Foundation
 ///
 /// - Note: UIXCuteAgent is an `actor` and is safe to use from async test functions.
 public actor UIXCuteAgent {
-    private let loop: AgentLoop
+    private let loop: any AgentLoopProtocol
 
-    /// Create an agent for the given application.
+    /// Create an agent for the given application using the default Bedrock backend.
     /// - Parameters:
-    ///   - app: The `XCUIApplication` under test (must already be launched or will be launched externally).
-    ///   - configuration: Tuning parameters (model ID, timeouts, perception mode). Defaults to `.default`. Set `configuration.modelId` to override the `BEDROCK_MODEL_ID` environment variable.
+    ///   - app: The `XCUIApplication` under test.
+    ///   - configuration: Tuning parameters (model ID, timeouts, perception mode). Defaults to `.default`.
     public init(app: XCUIApplication, configuration: UIXCuteConfiguration = .default) {
-        let executor = XCUIActionExecutor(app: app, stepTimeout: configuration.stepTimeout)
-        let client = BedrockAgentClient(modelId: configuration.modelId, region: configuration.region)
-        self.loop = AgentLoop(client: client, executor: executor, configuration: configuration)
+        self.init(app: app, configuration: configuration, backend: .bedrock)
+    }
+
+    /// Create an agent for the given application with an explicit backend selection.
+    /// - Parameters:
+    ///   - app: The `XCUIApplication` under test.
+    ///   - configuration: Tuning parameters (timeouts, perception mode). Defaults to `.default`.
+    ///   - backend: The LLM backend to use. Use `.ollama(model:)` for a local model.
+    public init(app: XCUIApplication, configuration: UIXCuteConfiguration = .default, backend: AgentBackend) {
+        let executor = XCUIActionExecutor(
+            app: app,
+            stepTimeout: configuration.stepTimeout,
+            settleTimeout: configuration.captureSettleTimeout,
+            screenshotMaxDimension: configuration.screenshotMaxDimension
+        )
+        let client: any LLMClientProtocol
+        switch backend {
+        case .bedrock:
+            client = BedrockAgentClient(modelId: configuration.modelId, region: configuration.region)
+        case .ollama(let baseURL, let model):
+            client = OllamaAgentClient(baseURL: baseURL, model: model)
+        }
+        let effectiveClient: any LLMClientProtocol
+        if let url = configuration.logFileURL {
+            do {
+                effectiveClient = try LoggingLLMClient(wrapping: client, logFileURL: url)
+            } catch {
+                Logger(subsystem: "UIXCute", category: "AgentLoop")
+                    .warning("LoggingLLMClient init failed (\(error.localizedDescription, privacy: .public)); logging disabled")
+                effectiveClient = client
+            }
+        } else {
+            effectiveClient = client
+        }
+        self.loop = AgentLoop(client: effectiveClient, executor: executor, configuration: configuration)
     }
 
     /// The execution report from the most recent `run`, `step`, or `assert` call.

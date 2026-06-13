@@ -13,39 +13,44 @@ swift package resolve              # re-resolve dependencies
 
 ## Architecture
 
-UIXCute is a Swift Package SDK that enables **agentic UI testing** in Xcode. A natural-language prompt describes a test goal; the SDK drives XCUIAutomation through an AI agent loop backed by AWS Bedrock.
+UIXCute is a Swift Package SDK that enables **agentic UI testing** in Xcode. A natural-language prompt describes a test goal; the SDK drives XCUIAutomation through an AI agent loop that supports multiple LLM backends (AWS Bedrock and local Ollama models).
 
 ### Folder structure
 
 ```
 Sources/UIXCute/
 ├── Agent/
+│   ├── AgentBackend.swift           # public enum: .bedrock | .ollama(baseURL:model:)
 │   ├── AgentExecutionReport.swift   # ToolExecutionStep + AgentExecutionReport — QE audit trail
-│   ├── AgentLoop.swift              # actor — agentic loop, XCTest-free
+│   ├── AgentLoop.swift              # actor — agentic loop, XCTest-free; conforms to AgentLoopProtocol
+│   ├── AgentLoopProtocol.swift      # actor protocol: run/step/assert + lastExecutionReport
 │   └── UIXCuteAgent.swift           # public entry point, XCTest-only
 ├── Bedrock/
-│   ├── AgentStopReason.swift        # enum mapping Bedrock stop reasons
-│   ├── AgentTurnResult.swift        # struct returned by BedrockClientProtocol.converse
-│   ├── BedrockAgentClient.swift     # concrete soto v7 implementation
+│   ├── AgentStopReason.swift        # enum mapping LLM stop reasons
+│   ├── AgentTurnResult.swift        # struct returned by LLMClientProtocol.converse
+│   ├── BedrockAgentClient.swift     # concrete soto v7 implementation of LLMClientProtocol
 │   ├── BedrockClientError.swift     # Bedrock-specific error cases
-│   ├── BedrockClientProtocol.swift  # ISP boundary — injectable/mockable
-│   ├── ConversationMessage.swift    # role + [MessageContent], maps to Bedrock Message
-│   ├── MessageContent.swift         # content-block enum, maps to Bedrock ContentBlock
+│   ├── BedrockClientProtocol.swift  # deprecated typealias → LLMClientProtocol
+│   ├── BedrockMessageConversions.swift  # Soto-specific conversion extensions (toBedrockMessage, toContentBlock)
+│   ├── ConversationMessage.swift    # role + [MessageContent]
+│   ├── MessageContent.swift         # content-block enum
 │   └── ToolCall.swift               # tool invocation from model response
 ├── Context/
 │   ├── AccessibilityCapture.swift   # XCTest-only — reads XCUI accessibility tree
 │   ├── ScreenshotCapture.swift      # XCTest-only — captures PNG screenshot
 │   └── UIContext.swift              # value type: accessibilityTree? + screenshotBase64?
+├── Ollama/
+│   ├── OllamaAgentClient.swift      # URLSession-based LLMClientProtocol impl for Ollama
+│   └── OllamaClientError.swift      # Ollama-specific error cases
 ├── Tools/
 │   ├── ActionExecutorProtocol.swift # DIP boundary — all UI actions go through here
-│   ├── GetContextTool.swift         # tool: capture UI state and return to model
+│   ├── GetContextTool.swift         # tool type (not registered — context is auto-appended); capture UI state
 │   ├── ScrollDirection.swift        # enum: up/down/left/right
-│   ├── ScrollTool.swift             # tool: scroll a container
-│   ├── SwipeDirection.swift         # enum: up/down/left/right
-│   ├── SwipeTool.swift              # tool: swipe gesture
+│   ├── ScrollTool.swift             # tool: scroll screen (no id) or a container (id); merges old swipe+scroll
+│   ├── SwipeDirection.swift         # enum: up/down/left/right (used by ScrollTool's screen-swipe path)
 │   ├── TapTool.swift                # tool: tap an element
 │   ├── TerminateTool.swift          # tool: end the agent loop (success or failure)
-│   ├── ToolDefinition.swift         # name + description + JSON Schema for Bedrock
+│   ├── ToolDefinition.swift         # name + description + JSON Schema
 │   ├── ToolExecutionResult.swift    # .success([MessageContent]) | .terminate(…)
 │   ├── TypeTextTool.swift           # tool: type text into a field
 │   ├── UITool.swift                 # protocol every tool conforms to (ISP)
@@ -68,9 +73,11 @@ Tests/UIXCuteTests/
 │   └── UIContextTests.swift
 ├── Mocks/
 │   ├── MockActionExecutor.swift     # test double for ActionExecutorProtocol
-│   └── MockBedrockClient.swift      # test double for BedrockClientProtocol
+│   └── MockBedrockClient.swift      # test double for LLMClientProtocol
+├── Ollama/
+│   └── OllamaAgentClientTests.swift # 13 tests using MockURLProtocol; @Suite(.serialized)
 ├── Tools/
-│   ├── SwipeToolTests.swift
+│   ├── ScrollToolTests.swift
 │   ├── TapToolTests.swift
 │   ├── TerminateToolTests.swift
 │   ├── TypeTextToolTests.swift
@@ -86,29 +93,67 @@ The test folder mirrors the source folder so each production file has an obvious
 | Principle | Where |
 |---|---|
 | **S**ingle Responsibility | One type per file; each `UITool` handles exactly one gesture or action |
-| **O**pen/Closed | New tools are added by creating a new `UITool` conformance — `AgentLoop` and `ActionExecutorProtocol` are not modified |
-| **L**iskov Substitution | `MockActionExecutor` and `MockBedrockClient` are drop-in replacements in tests; `BedrockAgentClient` is swapped for `MockBedrockClient` without changing `AgentLoop` |
-| **I**nterface Segregation | `UITool` (tool execution), `ActionExecutorProtocol` (UI actions), and `BedrockClientProtocol` (LLM comms) are three narrow protocols — no fat interfaces |
-| **D**ependency Inversion | `AgentLoop` depends on `BedrockClientProtocol` and `ActionExecutorProtocol`, never on concrete types; concrete types flow in via `init` |
+| **O**pen/Closed | New tools are added by creating a new `UITool` conformance — `AgentLoop` and `ActionExecutorProtocol` are not modified. New LLM backends implement `LLMClientProtocol` without touching `AgentLoop` |
+| **L**iskov Substitution | `MockActionExecutor` and `MockBedrockClient` are drop-in replacements in tests; `BedrockAgentClient` and `OllamaAgentClient` are interchangeable via `LLMClientProtocol` |
+| **I**nterface Segregation | `UITool` (tool execution), `ActionExecutorProtocol` (UI actions), `LLMClientProtocol` (LLM comms), and `AgentLoopProtocol` (loop lifecycle) are four narrow protocols — no fat interfaces |
+| **D**ependency Inversion | `AgentLoop` depends on `LLMClientProtocol` and `ActionExecutorProtocol`, never on concrete types; `UIXCuteAgent` depends on `AgentLoopProtocol`, never on `AgentLoop` directly |
+
+### Backend selection
+
+`UIXCuteAgent` accepts an optional `backend:` parameter:
+
+```swift
+// Default — AWS Bedrock (unchanged from previous API)
+let agent = UIXCuteAgent(app: app)
+let agent = UIXCuteAgent(app: app, configuration: config)
+
+// Local Ollama
+let agent = UIXCuteAgent(app: app, backend: .ollama(model: "llama3.2"))
+let agent = UIXCuteAgent(app: app, backend: .ollama(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "qwen3:8b"))
+```
+
+`AgentBackend` cases:
+- `.bedrock` — uses `UIXCuteConfiguration.modelId` / `.region`, falling back to `BEDROCK_MODEL_ID` / `AWS_REGION` env vars
+- `.ollama(baseURL:model:)` — default `baseURL` is `http://127.0.0.1:11434` (explicit IPv4 avoids macOS IPv6-first resolution)
+
+**Vision support by backend:**
+
+| Backend | Vision (screenshot modes) |
+|---|---|
+| Bedrock (Claude 3+, Nova) | ✓ |
+| Ollama `llava`, `llava-llama3`, `qwen2.5vl`, `llama3.2-vision`, `gemma3:12b` | ✓ |
+| Ollama `llama3.2`, `qwen3:8b`, and most text-only models | ✗ — use `.accessibilityTree` perception mode |
+
+**Screenshot downscaling** — when a perception mode captures a screenshot, `ScreenshotCapture.captureBase64(maxDimension:)` downscales it (via ImageIO, so no UIKit/AppKit dependency) so its longer edge is at most `UIXCuteConfiguration.screenshotMaxDimension` (default 1024; `nil` = full resolution). Local vision models downsample internally anyway (gemma ≈ 896px), so this cuts token cost and latency with little accuracy loss. Threaded through `XCUIActionExecutor`.
+
+To use vision (e.g. so a gemma vision model can see a modal the accessibility tree describes poorly), set `perceptionMode: .screenshotAndAccessibilityTree` (or `.screenshotFallback`) and use a vision-capable model. Note `tap` still targets elements by identifier/label from the tree — vision aids the model's *reasoning*, not pixel-level tapping.
 
 ### Execution flow
 
 ```
 UIXCuteAgent (public, XCTest-only)
-  └── AgentLoop (actor, XCTest-free)
+  └── any AgentLoopProtocol  ←── AgentLoop (default), or custom implementation
         ├── captures UIContext via ActionExecutorProtocol
         │     └── UIContext { accessibilityTree?, screenshotBase64? }
         ├── builds [MessageContent] via userContent(header:context:)
         │     └── .text(goal + accessibility tree)  +  .image(base64:) if screenshot present
-        ├── trims stale screenshots via droppingStaleScreenshots(from:)
-        │     └── keeps only the most recent .image block; replaces older ones with placeholder text
+        ├── trims stale context via historyDroppingStaleContext()
+        │     └── droppingStaleScreenshots + droppingStaleAccessibilityTrees:
+        │         keep only the most recent .image block AND the most recent "## Accessibility Tree"
+        │         section; older ones become placeholder text (keeps token cost O(n), not O(n²))
         │         (.screenshotFallback: fallback decision made in XCUIActionExecutor, not here)
-        ├── sends conversation + tool definitions to BedrockAgentClient
+        ├── sends conversation + tool definitions to LLMClientProtocol
+        │     ├── BedrockAgentClient  — translates to Bedrock Converse API (soto v7)
+        │     └── OllamaAgentClient  — translates to Ollama /api/chat (URLSession, no extra deps)
         ├── receives AgentTurnResult (text + []ToolCall)
         ├── dispatches each ToolCall to a UITool implementation
         │     └── UITool returns ToolExecutionResult.success([MessageContent])
-        │           — may include .image(base64:) for getContext results
+        ├── auto-appends fresh UIContext to every action's tool result (freshContextBlocks)
+        │     └── so the model observes the post-action screen without calling getContext
         └── loops until terminate tool is called or limits hit
+
+Registered tools (what the model sees): tap, typeText, scroll, waitForElement, terminate.
+getContext exists as a type but is NOT registered — context is auto-appended after each action.
 ```
 
 ### Execution report
@@ -152,9 +197,51 @@ do {
 
 ### Key design boundary
 
-`AgentLoop`, all `UITool` implementations, and `BedrockAgentClient` **do not import XCTest**. They interact with the app exclusively through `ActionExecutorProtocol`. Only `UIXCuteAgent`, `XCUIActionExecutor`, `AccessibilityCapture`, and `ScreenshotCapture` are wrapped in `#if canImport(XCTest)`.
+`AgentLoop`, all `UITool` implementations, `BedrockAgentClient`, and `OllamaAgentClient` **do not import XCTest**. They interact with the app exclusively through `ActionExecutorProtocol`. Only `UIXCuteAgent`, `XCUIActionExecutor`, `AccessibilityCapture`, and `ScreenshotCapture` are wrapped in `#if canImport(XCTest)`.
 
 This boundary means the agent logic is unit-testable without a device or simulator — use `MockActionExecutor` and `MockBedrockClient` from `Tests/UIXCuteTests/Mocks/`.
+
+### LLMClientProtocol
+
+`LLMClientProtocol` is the shared contract for all LLM backends (`BedrockClientProtocol` is a deprecated typealias kept for source compatibility):
+
+```swift
+public protocol LLMClientProtocol: Sendable {
+    func converse(
+        system: String,
+        messages: [ConversationMessage],
+        tools: [ToolDefinition]
+    ) async throws -> AgentTurnResult
+}
+```
+
+`ConversationMessage` and `MessageContent` are backend-agnostic. Soto-specific conversions (`toBedrockMessage`, `toContentBlock`) live in `BedrockMessageConversions.swift` and are never imported by shared types or `OllamaAgentClient`.
+
+### Ollama message translation
+
+`OllamaAgentClient` translates the internal message format to Ollama's `/api/chat` REST API:
+
+- System prompt → first message `{ role: "system" }`
+- `.user` messages with `.text`/`.image` blocks → `{ role: "user", images: [...] }`
+- `.user` messages with `.toolResult` blocks → one `{ role: "tool", tool_call_id: id }` **per block** (Ollama requires separate messages; Bedrock uses a single user message with multiple content blocks)
+- `.assistant` messages with `.toolUse` blocks → `{ role: "assistant", tool_calls: [...] }`
+- Tool call IDs: generated as `UUID().uuidString` at parse time (Ollama responses carry no IDs); the same ID is placed in both `ToolCall.id` and the `.toolUse` content block for round-trip consistency
+- `done_reason: "tool_calls"` → `.toolUse`, `"stop"` → `.endTurn`, else → `.other`
+
+### AgentLoopProtocol
+
+`AgentLoopProtocol` allows `UIXCuteAgent` to hold any conforming actor, enabling custom loop implementations beyond the built-in `AgentLoop`:
+
+```swift
+public protocol AgentLoopProtocol: Actor {
+    var lastExecutionReport: AgentExecutionReport? { get }
+    func run(goal: String) async throws -> AgentExecutionReport
+    func step(_ instruction: String) async throws -> AgentExecutionReport
+    func assert(_ condition: String) async throws -> AgentExecutionReport
+}
+```
+
+To add a new backend, implement `LLMClientProtocol` and add a case to `AgentBackend`. To replace the entire loop (e.g. for a model with native tool-calling like Apple Foundation Models), implement `AgentLoopProtocol` directly and inject it into `UIXCuteAgent`.
 
 ### MessageContent and screenshot pipeline
 
@@ -177,7 +264,26 @@ public enum MessageContent {
 
 `ToolExecutionResult.success` carries `[MessageContent]` (not a plain `String`), so `getContext` can return an image block alongside text. All other tools wrap their text in `[.text("...")]`.
 
-**Screenshot trimming** — `droppingStaleScreenshots(from:)` is a module-level free function (testable without the actor) called by `AgentLoop` before every `converse` request. It walks `history` front-to-back and replaces every `.image` block except the last one with `.text("[screenshot replaced by latest]")`. This keeps screenshot token cost O(n) instead of O(n²) across steps.
+**Context trimming** — `historyDroppingStaleContext()` composes two module-level free functions (testable without the actor), called by `AgentLoop` before every `converse` request:
+- `droppingStaleScreenshots(from:)` — walks `history` front-to-back and replaces every `.image` block except the last with `.text("[screenshot replaced by latest]")`.
+- `droppingStaleAccessibilityTrees(from:)` — replaces every `## Accessibility Tree` section except the last with a placeholder, preserving any text before the marker (e.g. the goal header). Detected via the shared `accessibilityTreeMarker` constant.
+
+Both scan top-level blocks and blocks nested inside `.toolResult`. This keeps screenshot **and** accessibility-tree token cost O(n) instead of O(n²) across steps — the key fix for small text-only models, whose context the auto-appended trees would otherwise blow up.
+
+**Auto-context** — after every non-`getContext` action tool returns `.success`, `AgentLoop` appends fresh `UIContext.contentBlocks()` to that tool's `toolResult` (see `freshContextBlocks`). The model therefore observes the post-action screen without spending a turn on `getContext`, which is why `getContext` is no longer registered. The auto-appended blocks are NOT included in the execution report's `resultSummary` (that is computed from the original tool result).
+
+**Settle before capture** — `XCUIActionExecutor.captureContext` first calls `waitForUISettle()`, which waits for the UI to stop changing before snapshotting. XCUITest's automatic idle synchronization (built into `snapshot()`) already waits for the main run loop to quiesce; `waitForUISettle` layers a stability check on top — it polls the accessibility tree every 0.1s and returns as soon as two consecutive snapshots match, catching in-flight animations (navigation pushes, sheet presentations) that idle sync alone misses. A static screen costs one poll interval; the wait is bounded by `UIXCuteConfiguration.captureSettleTimeout` (default 1.0s, `0` disables it). This matters most now that auto-context captures synchronously right after an action, instead of after an LLM round-trip that used to let the UI settle incidentally.
+
+### iOS system alerts (SpringBoard)
+
+iOS permission prompts (location, camera, photos, notifications) are rendered by **SpringBoard** (`com.apple.springboard`), a separate process — their buttons ("Allow Once", "Allow While Using App", "Don't Allow") never appear in the app-under-test's accessibility tree, and the app elements that *are* in the tree can't be tapped while the alert intercepts touches. `XCUIActionExecutor` handles this **automatically and entirely within the XCTest-only layer** — no new `ActionExecutorProtocol` method, no new tool, no `AgentLoop` flow change:
+
+- **Detection** — `activeSystemAlert()` returns `springboard.alerts.firstMatch` when it `.exists` (a synchronous check, not `waitForExistence`, so it adds no per-capture latency). The SpringBoard proxy is built once and cached on the MainActor (`cachedSpringboard`), so runs that never hit an alert don't spin it up.
+- **Surfacing** — when an alert is active, `captureContext` appends a `## System Alert (SpringBoard)` section to the captured tree via `appendingSystemAlertSection(to:)`, listing the alert's tappable buttons (parsed by the new `XCUIAccessibilityParser.parse(element:)`, which formats a single element's subtree identically to the app tree). The section lives *inside* the accessibility-tree text block, so stale-context trimming (`accessibilityTreeMarker`) collapses old copies for free. It works in `.accessibilityTree` mode (**no vision model needed**) and still surfaces button labels under `.screenshotOnly`.
+- **Tap routing** — `tap(...)` falls back to `findInSystemAlert(identifier:label:)` when the app tree has no matching element, locating the button inside the SpringBoard alert by `identifier` then `label` and tapping it there. The app path stays the default; SpringBoard is consulted only on a miss.
+- **Model guidance** — the `AgentLoop` system prompt tells the model that when a `## System Alert (SpringBoard)` section appears, only its listed buttons are tappable; it taps the right one by `label` to proceed.
+
+The net effect: the agent grants/dismisses a system permission alert just by tapping a button label (e.g. `step(agent, #"Tap "Allow Once" to grant location access"#)`), with no screen coordinates and no vision. See `DemoAppUITests.testTrackOrderRequestsLocationAndShowsMap`.
 
 ### Bedrock / soto v7 type reference
 
@@ -195,6 +301,8 @@ The Converse API uses these soto types (easy to get wrong):
 | Image block | `BedrockRuntime.ImageBlock(format: .png, source: .bytes(AWSBase64Data.base64(b64)))` |
 | Tool result image | `BedrockRuntime.ToolResultContentBlock.image(ImageBlock(...))` — Claude 3+ / Nova only |
 
+Soto conversion extensions (`toBedrockMessage`, `toContentBlock`, `anyToAWSDoc`) live in `BedrockMessageConversions.swift` and are not visible outside the Bedrock layer.
+
 ### Adding a new tool
 
 1. Create `Sources/UIXCute/Tools/MyTool.swift` conforming to `UITool`.
@@ -204,6 +312,14 @@ The Converse API uses these soto types (easy to get wrong):
 3. Register it in `AgentLoop.init` alongside the existing tools.
 4. Add the corresponding action to `ActionExecutorProtocol` and `XCUIActionExecutor`.
 5. Add a test file at `Tests/UIXCuteTests/Tools/MyToolTests.swift`.
+
+### Adding a new LLM backend
+
+1. Create `Sources/UIXCute/MyBackend/MyBackendAgentClient.swift` conforming to `LLMClientProtocol`.
+2. Implement `converse(system:messages:tools:) -> AgentTurnResult`, translating `[ConversationMessage]` and `[ToolDefinition]` to the backend's wire format.
+3. Add a case to `AgentBackend` in `Sources/UIXCute/Agent/AgentBackend.swift`.
+4. Dispatch the new case in `UIXCuteAgent.init(app:configuration:backend:)`.
+5. Add tests at `Tests/UIXCuteTests/MyBackend/MyBackendAgentClientTests.swift` — use `MockURLProtocol` (or equivalent) and wrap in `@Suite(.serialized)` if tests share global mock state.
 
 ### AWS credentials and model selection
 
@@ -221,8 +337,22 @@ The Converse API uses these soto types (easy to get wrong):
 
 **Model resolution order:** `UIXCuteConfiguration.modelId` (passed through `UIXCuteAgent`) → `BEDROCK_MODEL_ID` env var → `"us.anthropic.claude-haiku-4-5-20251001-v1:0"`. `BedrockAgentClient.init` also accepts `modelId: String?` and `region: String?` directly when used outside `UIXCuteAgent`.
 
+### Ollama setup
+
+```bash
+ollama serve              # start the server (binds to 127.0.0.1:11434)
+ollama pull llama3.2      # pull a text model
+ollama pull llava         # pull a vision-capable model
+```
+
+The default `baseURL` is `http://127.0.0.1:11434` (explicit IPv4). On macOS, `localhost` resolves to `::1` (IPv6) first, which fails if Ollama is only bound to IPv4.
+
+For UI test targets that connect to Ollama over plain HTTP, add `NSAllowsLocalNetworking = true` under `NSAppTransportSecurity` in the test target's `Info.plist`.
+
 ### Swift 6 / concurrency notes
 
 - The package runs in strict Swift 6 mode (`swiftLanguageModes: [.v6]`).
 - `ToolDefinition` and `ToolCall` are `@unchecked Sendable` because their `[String: Any]` fields are compile-time constants / short-lived call arguments — never mutated after init.
 - All XCUIElement interactions in `XCUIActionExecutor` are dispatched via `MainActor`.
+- `OllamaAgentClient` is `final` with `let` stored properties — `Sendable` conformance is synthesised automatically.
+- Tests that share global `MockURLProtocol` state must use `@Suite(.serialized)` to prevent parallel test interference.

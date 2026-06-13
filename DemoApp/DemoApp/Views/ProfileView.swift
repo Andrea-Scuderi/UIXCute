@@ -27,8 +27,12 @@ struct ProfileView: View {
                 Section("Orders") {
                     Label("Order History", systemImage: "clock.arrow.circlepath")
                         .accessibilityIdentifier("order_history_row")
-                    Label("Track Order", systemImage: "location.circle")
-                        .accessibilityIdentifier("track_order_row")
+                    NavigationLink {
+                        TrackOrderView()
+                    } label: {
+                        Label("Track Order", systemImage: "location.circle")
+                    }
+                    .accessibilityIdentifier("track_order_row")
                 }
 
                 Section("Settings") {

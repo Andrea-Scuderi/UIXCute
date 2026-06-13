@@ -1,4 +1,5 @@
 import Testing
+import Foundation
 @testable import UIXCute
 
 @Test func defaultConfigurationHasExpectedValues() {
@@ -23,4 +24,14 @@ import Testing
 @Test func screenshotFallback_configurationRoundtrip() {
     let config = UIXCuteConfiguration(perceptionMode: .screenshotFallback)
     #expect(config.perceptionMode == .screenshotFallback)
+}
+
+@Test func logFileURL_roundtrip() {
+    let url = URL(fileURLWithPath: "/tmp/test.jsonl")
+    let config = UIXCuteConfiguration(logFileURL: url)
+    #expect(config.logFileURL == url)
+}
+
+@Test func defaultConfiguration_logFileURLIsNil() {
+    #expect(UIXCuteConfiguration.default.logFileURL == nil)
 }

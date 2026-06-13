@@ -7,6 +7,8 @@ public enum UIXCuteError: Error, Sendable {
     case timeout(TimeInterval)
     /// A Bedrock API call failed.
     case bedrockError(underlying: any Error)
+    /// An LLM backend call failed (e.g. Ollama or future backends).
+    case llmError(underlying: any Error)
     /// An XCUIAutomation action failed.
     case xcuiError(underlying: any Error)
     /// An `assert(_:)` condition evaluated to false by the model.
@@ -26,6 +28,8 @@ extension UIXCuteError: LocalizedError {
             return "UIXCute: timed out after \(t) seconds."
         case .bedrockError(let err):
             return "UIXCute: Bedrock error — \(err.localizedDescription)"
+        case .llmError(let err):
+            return "UIXCute: LLM backend error — \(err.localizedDescription)"
         case .xcuiError(let err):
             return "UIXCute: XCUIAutomation error — \(err.localizedDescription)"
         case .assertionFailed(let reason):

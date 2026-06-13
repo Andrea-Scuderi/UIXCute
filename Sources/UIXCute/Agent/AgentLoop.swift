@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// System prompt injected at the start of every conversation.
 private let systemPrompt = """
@@ -7,11 +8,21 @@ Your job is to interact with an iOS app and complete the test goal described by 
 
 Guidelines:
 - Use the accessibility tree to find elements by their `identifier` or `label`.
-- After each interaction, call `getContext` to observe the updated UI state.
-- If an element is not visible, try scrolling to reveal it before giving up.
+- After every action, the updated UI state is returned to you automatically — read it before deciding your next step. You do not need to request it.
+- If an element is not visible, use `scroll` to reveal it before giving up.
+- If a dialog, sheet, alert, or popup that is not part of your goal covers the screen
+  (permission prompts, "What's New", rating requests, onboarding), dismiss it first — tap
+  its Close, OK, Continue, Not Now, Allow, Dismiss, or "✕" control — then resume the goal.
+  Such a dialog appearing right after an action usually means that action SUCCEEDED, so do
+  not report failure just because the expected screen is temporarily hidden behind it.
+- When a `## System Alert (SpringBoard)` section appears in the UI state, an iOS system
+  permission alert is on screen. ONLY the buttons listed in that section are tappable — tap
+  the appropriate one by its `label` (e.g. "Allow Once", "Allow While Using App") to proceed,
+  and ignore the app elements above it until the alert is gone.
 - When the goal is fully achieved, call `terminate` with `success: true`.
 - If the goal cannot be achieved after exhausting reasonable attempts, call `terminate` with `success: false` and a clear reason.
 - For assertion tasks: evaluate the condition against the current UI context and call `terminate` immediately.
+- NEVER repeat an action you have already performed successfully.
 
 Entering text:
 - To fill a `TextField` or `SecureTextField`, ALWAYS use `typeText` — never `tap`.
@@ -30,11 +41,12 @@ Accessibility tree format:
 
 /// Core agentic loop — drives the conversation with Bedrock and dispatches tool calls.
 /// Does not depend on XCTest; the executor is injected via protocol.
-actor AgentLoop {
-    private let client: any BedrockClientProtocol
+actor AgentLoop: AgentLoopProtocol {
+    private let client: any LLMClientProtocol
     private let executor: any ActionExecutorProtocol
     private let tools: [String: any UITool]
     private let configuration: UIXCuteConfiguration
+    private let logger = Logger(subsystem: "UIXCute", category: "AgentLoop")
     private var history: [ConversationMessage] = []
 
     private var executionSteps: [ToolExecutionStep] = []
@@ -43,7 +55,7 @@ actor AgentLoop {
     private(set) var lastExecutionReport: AgentExecutionReport?
 
     init(
-        client: any BedrockClientProtocol,
+        client: any LLMClientProtocol,
         executor: any ActionExecutorProtocol,
         configuration: UIXCuteConfiguration
     ) {
@@ -51,15 +63,15 @@ actor AgentLoop {
         self.executor = executor
         self.configuration = configuration
 
+        // `getContext` is intentionally not registered: fresh UI state is auto-appended to every
+        // action's tool result (see `freshContextBlocks`), so the model never needs to ask for it.
+        // `swipe`/`scroll` are merged into the single `scroll` tool to reduce wrong-tool selection.
         let waitTool = WaitForElementTool(defaultTimeout: configuration.stepTimeout)
-        let getCtxTool = GetContextTool(perceptionMode: configuration.perceptionMode)
         let allTools: [any UITool] = [
             TapTool(),
             TypeTextTool(),
-            SwipeTool(),
             ScrollTool(),
             waitTool,
-            getCtxTool,
             TerminateTool(),
         ]
         self.tools = Dictionary(uniqueKeysWithValues: allTools.map { ($0.definition.name, $0) })
@@ -83,9 +95,26 @@ actor AgentLoop {
     func step(_ instruction: String) async throws -> AgentExecutionReport {
         resetTrace()
         let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
+        let header = """
+            Carry out the following instruction, then call terminate.
+            Instruction: \(instruction)
+
+            Success criteria:
+            - The instruction is complete when the UI state returned after your last action \
+            reflects what was asked — a new screen appeared, text is visible in a field, \
+            a button state changed, etc. Reading the auto-updated UI state is sufficient; \
+            do NOT perform extra actions just to confirm.
+            - If the instruction has multiple parts (e.g. fill a form, then tap a button), \
+            complete each part in order before terminating.
+            - Call terminate(success: true) once everything is done and the UI confirms it.
+            - Call terminate(success: false, reason: <why>) only if an element cannot be found \
+            or an action had no effect after one scroll-and-retry.
+
+            Current UI state:
+            """
         let userMessage = ConversationMessage(
             role: .user,
-            content: userContent(header: "Instruction: \(instruction)\n\nCurrent UI state:", context: context)
+            content: userContent(header: header, context: context)
         )
         history.append(userMessage)
         return try await runLoop(goal: instruction)
@@ -113,6 +142,11 @@ actor AgentLoop {
 
     // MARK: - Private
 
+    private func log(_ message: String) {
+        guard configuration.enableLogging else { return }
+        logger.debug("\(message, privacy: .public)")
+    }
+
     private func resetTrace() {
         executionSteps = []
         stepCounter = 0
@@ -120,12 +154,17 @@ actor AgentLoop {
     }
 
     private func runLoop(goal: String) async throws -> AgentExecutionReport {
+        log("▶ goal: \"\(goal)\"")
         do {
             try await loop()
+            let elapsed = String(format: "%.1f", Date().timeIntervalSince(runStartTime))
+            log("✓ finished in \(elapsed)s")
             let report = buildReport(goal: goal, outcome: .success(reason: "Goal achieved"))
             lastExecutionReport = report
             return report
         } catch {
+            let elapsed = String(format: "%.1f", Date().timeIntervalSince(runStartTime))
+            log("✗ failed in \(elapsed)s: \(failureReason(from: error))")
             let report = buildReport(goal: goal, outcome: .failure(reason: failureReason(from: error)))
             lastExecutionReport = report
             throw error
@@ -158,11 +197,21 @@ actor AgentLoop {
                 throw UIXCuteError.timeout(configuration.totalTimeout)
             }
 
+            let outgoing = historyDroppingStaleContext()
+            log("[step \(steps)] → converse: \(outgoing.count) messages, \(tools.count) tools")
             let response: AgentTurnResult = try await client.converse(
                 system: systemPrompt,
-                messages: historyDroppingStaleScreenshots(),
+                messages: outgoing,
                 tools: tools.values.map { $0.definition }
             )
+            let responseText = response.content.compactMap {
+                if case .text(let t) = $0, !t.isEmpty { return t } else { return nil }
+            }.joined(separator: " ")
+            let toolNames = response.toolCalls.map(\.name).joined(separator: ", ")
+            log("[step \(steps)] ← stopReason=\(response.stopReason) | toolCalls: [\(toolNames)]")
+            if !responseText.isEmpty {
+                log("[step \(steps)] message: \"\(responseText)\"")
+            }
 
             // Append assistant turn to history using the original block order from Bedrock.
             history.append(ConversationMessage(role: .assistant, content: response.content))
@@ -182,6 +231,8 @@ actor AgentLoop {
             // Execute each tool call and collect results
             var toolResultContents: [MessageContent] = []
             for call in response.toolCalls {
+                let inputDesc = call.input.map { "\($0.key): \"\($0.value)\"" }.sorted().joined(separator: ", ")
+                log("[step \(steps)] ⚙ \(call.name)(\(inputDesc))")
                 let result = try await executeToolCall(call)
 
                 let resultSummary: String
@@ -193,6 +244,7 @@ actor AgentLoop {
                         if case .text(let s) = $0 { return s } else { return nil }
                     }.joined(separator: "\n")
                 }
+                log("[step \(steps)] ✓ \(call.name) \(call.input) → \"\(resultSummary.prefix(120))\"...")
                 executionSteps.append(ToolExecutionStep(
                     stepIndex: stepCounter,
                     toolName: call.name,
@@ -212,7 +264,13 @@ actor AgentLoop {
                         throw UIXCuteError.agentTerminatedWithFailure(reason: reason)
                     }
                 case .success(let contents):
-                    toolResultContents.append(.toolResult(id: call.id, content: contents, isError: false))
+                    // Auto-append fresh UI state so the model observes the post-action screen
+                    // without spending a turn on `getContext`. `getContext` already includes it.
+                    var resultContents = contents
+                    if call.name != GetContextTool.toolName {
+                        resultContents.append(contentsOf: await freshContextBlocks())
+                    }
+                    toolResultContents.append(.toolResult(id: call.id, content: resultContents, isError: false))
                 }
             }
 
@@ -226,10 +284,23 @@ actor AgentLoop {
         throw UIXCuteError.maxStepsExceeded(steps: configuration.maxSteps)
     }
 
+    /// Captures fresh UI state to append to an action's tool result, so the model observes the
+    /// post-action screen without calling `getContext`. The action already succeeded, so a capture
+    /// failure is reported as text rather than aborting the run. Stale trees/screenshots from
+    /// earlier turns are collapsed by `historyDroppingStaleContext`, keeping token cost O(n).
+    private func freshContextBlocks() async -> [MessageContent] {
+        do {
+            let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
+            return context.contentBlocks()
+        } catch {
+            return [.text("(could not capture updated UI state: \(error.localizedDescription))")]
+        }
+    }
+
     private func userContent(header: String, context: UIContext) -> [MessageContent] {
         var textParts: [String] = [header]
         if let tree = context.accessibilityTree {
-            textParts.append("## Accessibility Tree\n\(tree)")
+            textParts.append("\(accessibilityTreeMarker)\n\(tree)")
         } else if context.screenshotBase64 == nil {
             textParts.append("(no UI context available)")
         }
@@ -240,8 +311,8 @@ actor AgentLoop {
         return blocks
     }
 
-    private func historyDroppingStaleScreenshots() -> [ConversationMessage] {
-        droppingStaleScreenshots(from: history)
+    private func historyDroppingStaleContext() -> [ConversationMessage] {
+        droppingStaleAccessibilityTrees(from: droppingStaleScreenshots(from: history))
     }
 
     private func executeToolCall(_ call: ToolCall) async throws -> ToolExecutionResult {
@@ -293,6 +364,72 @@ private func replacingStaleImage(in block: MessageContent, toReplace: Int, repla
         return .toolResult(
             id: id,
             content: nested.map { replacingStaleImage(in: $0, toReplace: toReplace, replaced: &replaced) },
+            isError: isError
+        )
+    default:
+        return block
+    }
+}
+
+// MARK: - Accessibility-tree history trimming (free functions for testability)
+
+/// Marker that prefixes every accessibility-tree section embedded in a text block.
+/// Shared by `AgentLoop.userContent`, `UIContext.contentBlocks`, and the trimming below.
+let accessibilityTreeMarker = "## Accessibility Tree"
+
+/// Marker that prefixes a SpringBoard system-alert section appended by `XCUIActionExecutor`.
+/// Included in context-block counting so stale alert sections are trimmed alongside stale trees.
+let systemAlertMarker = "## System Alert (SpringBoard)"
+
+/// Placeholder substituted for a stale accessibility-tree section.
+private let staleTreePlaceholder = "[earlier UI state removed — see latest accessibility tree below]"
+
+/// Returns `history` with every accessibility-tree section except the most recent collapsed
+/// to a short placeholder. Only the tree portion of a text block is removed — any text that
+/// precedes the marker (e.g. the goal header) is preserved. Keeps tree token cost O(n) instead
+/// of O(n²) across steps, mirroring `droppingStaleScreenshots` for text-only backends.
+func droppingStaleAccessibilityTrees(from history: [ConversationMessage]) -> [ConversationMessage] {
+    let total = history.flatMap(\.content).reduce(0) { $0 + treeBlockCount(in: $1) }
+    guard total > 1 else { return history }
+    let toReplace = total - 1
+    var replaced = 0
+    return history.map { message in
+        ConversationMessage(
+            role: message.role,
+            content: message.content.map { replacingStaleTree(in: $0, toReplace: toReplace, replaced: &replaced) }
+        )
+    }
+}
+
+private func treeBlockCount(in block: MessageContent) -> Int {
+    switch block {
+    case .text(let t):
+        // Count blocks that contain a tree section, an alert section, or both — each snapshot
+        // occupies exactly one block regardless of which markers are present.
+        return (t.contains(accessibilityTreeMarker) || t.contains(systemAlertMarker)) ? 1 : 0
+    case .toolResult(_, let nested, _):  return nested.reduce(0) { $0 + treeBlockCount(in: $1) }
+    default:                             return 0
+    }
+}
+
+private func replacingStaleTree(in block: MessageContent, toReplace: Int, replaced: inout Int) -> MessageContent {
+    switch block {
+    case .text(let t):
+        // Match blocks that carry either a tree section or a SpringBoard alert section (or both).
+        // In .screenshotOnly mode the block may contain only the alert marker (no tree marker).
+        let hasTree = t.contains(accessibilityTreeMarker)
+        let hasAlert = t.contains(systemAlertMarker)
+        guard (hasTree || hasAlert), replaced < toReplace else { return block }
+        replaced += 1
+        // Split on whichever marker comes first so the prefix (e.g. goal header) is preserved.
+        let splitMarker = hasTree ? accessibilityTreeMarker : systemAlertMarker
+        let prefix = t.components(separatedBy: splitMarker)[0]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return .text(prefix.isEmpty ? staleTreePlaceholder : "\(prefix)\n\n\(staleTreePlaceholder)")
+    case .toolResult(let id, let nested, let isError):
+        return .toolResult(
+            id: id,
+            content: nested.map { replacingStaleTree(in: $0, toReplace: toReplace, replaced: &replaced) },
             isError: isError
         )
     default:

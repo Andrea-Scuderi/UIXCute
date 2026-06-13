@@ -17,6 +17,9 @@ import UIXCute
 
 @MainActor
 final class DemoAppUITests: XCTestCase {
+
+    let backend = AgentBackend.ollama(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "gemma4")
+
     override func setUpWithError() throws {
         continueAfterFailure = false
         // Fail immediately with a clear message rather than a cryptic Bedrock auth error.
@@ -32,16 +35,30 @@ final class DemoAppUITests: XCTestCase {
         return app
     }
 
+    // Appends all LLM request/response pairs here for prompt-engineering review.
+    // SIMULATOR_HOST_HOME is exported by the simulator runtime and points to the Mac
+    // user's home directory — avoids the per-run simulator container UUID in $TMPDIR.
+    private static let interactionLogURL: URL = {
+        let home = ProcessInfo.processInfo.environment["SIMULATOR_HOST_HOME"]
+            ?? NSHomeDirectory()
+        return URL(fileURLWithPath: home)
+            .appendingPathComponent("Desktop/uixcute-interactions.jsonl")
+    }()
+
     // Default configuration used across most tests.
     private var defaultConfig: UIXCuteConfiguration {
-        UIXCuteConfiguration(perceptionMode: .screenshotFallback)
+        UIXCuteConfiguration(
+            perceptionMode: .screenshotAndAccessibilityTree,
+            enableLogging: true,
+            logFileURL: Self.interactionLogURL
+        )
     }
 
     // MARK: - Login
 
     func testLoginWithValidCredentials() async throws {
         let app = launchedApp()
-        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
         try await run(agent, goal: """
             Log in using email "user@example.com" and password "password123".
             Verify the Products screen is visible after login.
@@ -50,7 +67,7 @@ final class DemoAppUITests: XCTestCase {
 
     func testLoginWithInvalidCredentials() async throws {
         let app = launchedApp()
-        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
         try await run(agent, goal: """
             Attempt to log in with email "wrong@example.com" and password "bad".
             Verify an error message is shown and the login screen is still visible.
@@ -61,7 +78,7 @@ final class DemoAppUITests: XCTestCase {
 
     func testBrowseAndAddProductToCart() async throws {
         let app = launchedApp()
-        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, "Tap on the first product in the list")
         try await step(agent, "Tap the Add to Cart button")
@@ -70,7 +87,7 @@ final class DemoAppUITests: XCTestCase {
 
     func testSearchProducts() async throws {
         let app = launchedApp()
-        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, #"Search for "keyboard" in the search bar"#)
         try await assert(agent, "Only keyboard-related products are shown in the list")
@@ -80,7 +97,7 @@ final class DemoAppUITests: XCTestCase {
 
     func testAddMultipleItemsAndCheckCart() async throws {
         let app = launchedApp()
-        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, "Tap on Wireless Headphones and add it to the cart, then go back")
         try await step(agent, "Tap on Bluetooth Speaker and add it to the cart, then go back")
@@ -96,7 +113,8 @@ final class DemoAppUITests: XCTestCase {
                 maxSteps: 60,
                 totalTimeout: 240,
                 perceptionMode: .screenshotFallback
-            )
+            ),
+            backend: backend
         )
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, "Tap Wireless Headphones and add it to the cart, then go back")
@@ -109,7 +127,7 @@ final class DemoAppUITests: XCTestCase {
 
     func testEmptyCartShowsPlaceholder() async throws {
         let app = launchedApp()
-        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, "Navigate to the Cart tab")
         try await assert(agent, "The cart shows an empty state message")
@@ -119,7 +137,7 @@ final class DemoAppUITests: XCTestCase {
 
     func testProfileShowsUsername() async throws {
         let app = launchedApp()
-        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, "Navigate to the Profile tab")
         try await assert(agent, "The profile screen shows the username Alex Smith")
@@ -127,11 +145,21 @@ final class DemoAppUITests: XCTestCase {
 
     func testSignOut() async throws {
         let app = launchedApp()
-        let agent = UIXCuteAgent(app: app, configuration: defaultConfig)
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, "Navigate to the Profile tab")
         try await step(agent, "Tap Sign Out")
         try await assert(agent, "The login screen is shown")
+    }
+
+    func testTrackOrderRequestsLocationAndShowsMap() async throws {
+        let app = launchedApp()
+        let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
+        try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
+        try await step(agent, "Navigate to the Profile tab")
+        try await step(agent, "Tap Track Order")
+        try await step(agent, #"Tap the Allow Location Access button, Allow Once"#)
+        try await assert(agent, "A map is visible showing the delivery location")
     }
 
     // MARK: - Agent helpers

@@ -114,6 +114,92 @@ import Testing
     #expect(b64 == "img2")
 }
 
+// MARK: - droppingStaleAccessibilityTrees tests
+
+@Test func droppingStaleAccessibilityTrees_singleTree_returnsHistoryUnchanged() {
+    let history = [
+        ConversationMessage(role: .user, content: [.text("Goal: tap login\n\n\(accessibilityTreeMarker)\nButton, id=\"login\"")])
+    ]
+    let result = droppingStaleAccessibilityTrees(from: history)
+    guard case .text(let t) = result[0].content[0] else { Issue.record("Expected text block"); return }
+    #expect(t.contains("Button, id=\"login\""))
+}
+
+@Test func droppingStaleAccessibilityTrees_keepsOnlyLatestTree_preservingHeaders() {
+    let history = [
+        ConversationMessage(role: .user, content: [.text("Goal: log in\n\n\(accessibilityTreeMarker)\nButton, id=\"old\"")]),
+        ConversationMessage(role: .assistant, content: [.toolUse(id: "t1", name: "getContext", input: [:])]),
+        ConversationMessage(role: .user, content: [
+            .toolResult(id: "t1", content: [.text("\(accessibilityTreeMarker)\nButton, id=\"new\"")], isError: false)
+        ]),
+    ]
+    let result = droppingStaleAccessibilityTrees(from: history)
+
+    // First (stale) tree: header kept, tree body dropped.
+    guard case .text(let first) = result[0].content[0] else { Issue.record("Expected text"); return }
+    #expect(first.contains("Goal: log in"))
+    #expect(!first.contains("id=\"old\""))
+    #expect(!first.contains(accessibilityTreeMarker))
+
+    // Latest tree inside the tool result: kept verbatim.
+    guard case .toolResult(_, let nested, _) = result[2].content[0],
+          case .text(let latest) = nested[0] else { Issue.record("Expected nested tree"); return }
+    #expect(latest.contains("id=\"new\""))
+}
+
+@Test func droppingStaleAccessibilityTrees_noMarker_leavesTextUntouched() {
+    let history = [
+        ConversationMessage(role: .user, content: [.text("Tapped element")]),
+        ConversationMessage(role: .user, content: [.text("Typed text")]),
+    ]
+    let result = droppingStaleAccessibilityTrees(from: history)
+    guard case .text(let a) = result[0].content[0], case .text(let b) = result[1].content[0] else {
+        Issue.record("Expected text blocks"); return
+    }
+    #expect(a == "Tapped element")
+    #expect(b == "Typed text")
+}
+
+@Test func droppingStaleAccessibilityTrees_alertOnlyBlock_trimmedWhenStale() {
+    // .screenshotOnly mode: block contains systemAlertMarker but no accessibilityTreeMarker.
+    let history = [
+        ConversationMessage(role: .user, content: [.text("\(systemAlertMarker)\nButton, label=\"Allow\"")]),
+        ConversationMessage(role: .user, content: [.text("\(systemAlertMarker)\nButton, label=\"Allow Once\"")]),
+    ]
+    let result = droppingStaleAccessibilityTrees(from: history)
+
+    // First (stale) alert block: collapsed to placeholder.
+    guard case .text(let stale) = result[0].content[0] else { Issue.record("Expected text"); return }
+    #expect(!stale.contains("Allow"))
+    #expect(!stale.contains(systemAlertMarker))
+
+    // Latest alert block: kept verbatim.
+    guard case .text(let latest) = result[1].content[0] else { Issue.record("Expected text"); return }
+    #expect(latest.contains("Allow Once"))
+}
+
+@Test func droppingStaleAccessibilityTrees_treeAndAlertBlock_trimmedAsUnit() {
+    // Block has both markers (tree + appended alert section). Splitting on accessibilityTreeMarker
+    // removes the alert section too — they are part of the same snapshot.
+    let treeAndAlert = "\(accessibilityTreeMarker)\nButton, id=\"login\"\n\n\(systemAlertMarker)\nButton, label=\"Allow\""
+    let history = [
+        ConversationMessage(role: .user, content: [.text("Goal: log in\n\n\(treeAndAlert)")]),
+        ConversationMessage(role: .user, content: [.text("\(accessibilityTreeMarker)\nButton, id=\"submit\"")]),
+    ]
+    let result = droppingStaleAccessibilityTrees(from: history)
+
+    // Stale block: header preserved, both tree and alert body dropped.
+    guard case .text(let stale) = result[0].content[0] else { Issue.record("Expected text"); return }
+    #expect(stale.contains("Goal: log in"))
+    #expect(!stale.contains("id=\"login\""))
+    #expect(!stale.contains(systemAlertMarker))
+    #expect(!stale.contains(accessibilityTreeMarker))
+
+    // Latest block: kept verbatim.
+    guard case .text(let latest) = result[1].content[0] else { Issue.record("Expected text"); return }
+    #expect(latest.contains("id=\"submit\""))
+}
+
 // MARK: - AgentLoop integration test
 
 @Test func agentLoop_terminatesSuccessfullyWithMockClient() async throws {
@@ -124,4 +210,23 @@ import Testing
     let loop = AgentLoop(client: client, executor: executor, configuration: config)
     try await loop.run(goal: "Tap login and verify success")
     #expect(client.callCount == 1)
+}
+
+@Test func agentLoop_autoCapturesContextAfterAction() async throws {
+    let executor = MockActionExecutor()
+    let client = MockBedrockAgentClient()
+    // Model taps, then terminates — it never calls getContext itself.
+    client.responses = [
+        .toolUse(id: "t1", name: "tap", input: ["label": "Login"]),
+        .terminate(success: true, reason: "Logged in"),
+    ]
+    let config = UIXCuteConfiguration(maxSteps: 5, totalTimeout: 30)
+    let loop = AgentLoop(client: client, executor: executor, configuration: config)
+    try await loop.run(goal: "Tap login")
+
+    // Initial run() captures once; the tap's result auto-captures a second time.
+    let captureCount = executor.recordedCalls.filter {
+        if case .captureContext = $0.kind { return true } else { return false }
+    }.count
+    #expect(captureCount == 2)
 }

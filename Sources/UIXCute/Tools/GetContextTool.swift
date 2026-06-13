@@ -1,8 +1,11 @@
 import Foundation
 
 public struct GetContextTool: UITool {
+    /// Stable tool name, referenced by `AgentLoop` to avoid double-capturing context.
+    public static let toolName = "getContext"
+
     public let definition = ToolDefinition(
-        name: "getContext",
+        name: GetContextTool.toolName,
         description: "Refresh and return the current UI state (accessibility tree and/or screenshot). Call this after any action to see the updated screen.",
         inputSchema: [
             "type": "object",

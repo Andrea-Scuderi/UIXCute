@@ -17,14 +17,14 @@ public struct UIContext: Sendable {
         guard let tree = accessibilityTree else {
             return "(no UI context available)"
         }
-        return "## Accessibility Tree\n\(tree)"
+        return "\(accessibilityTreeMarker)\n\(tree)"
     }
 
     /// Returns the UI state as message content blocks, including an image block when a screenshot is present.
     public func contentBlocks() -> [MessageContent] {
         var blocks: [MessageContent] = []
         if let tree = accessibilityTree {
-            blocks.append(.text("## Accessibility Tree\n\(tree)"))
+            blocks.append(.text("\(accessibilityTreeMarker)\n\(tree)"))
         }
         if let b64 = screenshotBase64 {
             blocks.append(.image(base64: b64))
