@@ -227,3 +227,37 @@ The Phase 3 xcuiError→corrective conversion prevented the crash, but the Produ
 |------|--------|-----------|
 | `ProductDetailView.swift` | Custom toolbar back button with `accessibilityIdentifier="back_button"` | Agent could not locate back navigation via any label variation |
 | `DemoAppUITests.swift` | `expecting: "The Products screen is visible"` on both product-detail steps | Model looped after back navigation without a clear success criterion |
+
+---
+
+## Bedrock Run — 10/10 Passed (2026-06-13)
+
+**Backend:** AWS Bedrock `eu.anthropic.claude-haiku-4-5-20251001-v1:0` (`eu-west-2`)  
+**Simulator:** iPhone 17 Pro (iOS 26)  
+**Perception mode:** `screenshotAndAccessibilityTree` (default); `screenshotFallback` for `testFullCheckoutFlow`  
+**Total duration:** 427.0 s (~7.1 min)
+
+| Test | Result | Duration |
+|------|--------|----------|
+| testLoginWithValidCredentials | ✓ pass | 18.3 s |
+| testLoginWithInvalidCredentials | ✓ pass | 19.0 s |
+| testBrowseAndAddProductToCart | ✓ pass | 41.4 s |
+| testEmptyCartShowsPlaceholder | ✓ pass | 34.9 s |
+| testFullCheckoutFlow | ✓ pass | 69.3 s |
+| testSearchProducts | ✓ pass | 38.2 s |
+| testProfileShowsUsername | ✓ pass | 32.9 s |
+| testSignOut | ✓ pass | 39.5 s |
+| testTrackOrderRequestsLocationAndShowsMap | ✓ pass | 63.0 s |
+| testAddMultipleItemsAndCheckCart | ✓ pass | 70.6 s |
+
+**All 10 tests passed.** No failures or retries. The Bedrock run was significantly faster than the Ollama baseline (427 s vs 873–1126 s) — Claude Haiku 4.5 on Bedrock responds faster than the local gemma4 model and produces fewer corrective loops.
+
+### Token usage & cost
+
+| | Tokens | Cost (@$1/M input, $5/M output) |
+|---|---|---|
+| Input | 292,311 | $0.29 |
+| Output | 11,235 | $0.06 |
+| **Total** | **303,546** | **~$0.35** |
+
+The input/output ratio (~26:1) reflects the dominant cost of sending accessibility tree snapshots and screenshots on every turn; model tool calls (tap, typeText, terminate) are compact JSON.
