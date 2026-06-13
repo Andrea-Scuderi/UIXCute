@@ -32,7 +32,15 @@ public struct WaitForElementTool: UITool {
     public func execute(input: [String: Any], executor: any ActionExecutorProtocol) async throws -> ToolExecutionResult {
         let identifier = input["identifier"] as? String
         let label = input["label"] as? String
-        let timeout = (input["timeout"] as? TimeInterval) ?? defaultTimeout
+        // Accept numeric string — small models occasionally emit timeout as a string.
+        let timeout: TimeInterval
+        if let t = input["timeout"] as? TimeInterval {
+            timeout = t
+        } else if let s = input["timeout"] as? String, let d = Double(s) {
+            timeout = d
+        } else {
+            timeout = defaultTimeout
+        }
 
         guard identifier != nil || label != nil else {
             throw UIXCuteError.malformedToolInput(tool: "waitForElement", detail: "provide at least one of identifier or label")

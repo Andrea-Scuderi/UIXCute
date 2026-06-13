@@ -3,6 +3,7 @@ import SwiftUI
 struct ProductDetailView: View {
     let product: Product
     @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
     @State private var addedToCart = false
 
     var body: some View {
@@ -63,6 +64,21 @@ struct ProductDetailView: View {
         }
         .navigationTitle(product.name)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button {
+                    dismiss()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                        Text("Products")
+                    }
+                }
+                .accessibilityIdentifier("back_button")
+                .accessibilityLabel("Products")
+            }
+        }
     }
 }
 

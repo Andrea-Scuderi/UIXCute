@@ -131,7 +131,8 @@ Set `BEDROCK_MODEL_ID` in your Xcode scheme to any Bedrock model ID. Recommended
 | `BEDROCK_MODEL_ID` value | Best for |
 |---|---|
 | `us.anthropic.claude-haiku-4-5-20251001-v1:0` *(default)* | Fast, cost-effective flows |
-| `us.anthropic.claude-sonnet-4-5-20251001-v1:0` | Complex or visual-heavy flows |
-| `us.anthropic.claude-opus-4-5-20251001-v1:0` | Longest, most ambiguous scenarios |
+| `us.anthropic.claude-sonnet-4-6-v1:0` | Complex or visual-heavy flows |
+| `us.anthropic.claude-opus-4-8-v1:0` | Longest, most ambiguous scenarios |
+| `us.anthropic.claude-fable-5-v1:0` | Maximum capability — highest cost |
 
 Screenshot-based perception modes (`.screenshotOnly`, `.screenshotAndAccessibilityTree`, `.screenshotFallback`) require a model with vision support — Claude 3+ and Amazon Nova models all qualify.

@@ -5,12 +5,20 @@ import UIXCute
 // 1. Add UIXCute as a local package dependency to the DemoAppUITests target:
 //    File › Add Package Dependencies → select the local UIXCute package → add to DemoAppUITests.
 //
-// 2. Set the following environment variables on the Test action of this scheme:
-//    Product › Scheme › Edit Scheme → Test → Arguments → Environment Variables
+// 2. Supply your Bedrock API key — pick one approach:
 //
-//    BEDROCK_API_KEY          your-api-key        (required)
-//    BEDROCK_MODEL_ID         us.anthropic.claude-haiku-4-5-20251001-v1:0  (or omit for default)
-//    AWS_REGION               us-east-1           (or omit for default)
+//    a) .env file (recommended for make ui-test / CI):
+//       Create <repo-root>/.env containing:
+//         BEDROCK_API_KEY=your-api-key
+//       The Makefile includes and exports it automatically.
+//
+//    b) Xcode scheme (for running directly from Xcode):
+//       Product › Scheme › Edit Scheme → Test → Arguments → Environment Variables
+//         BEDROCK_API_KEY   your-api-key
+//
+//    BEDROCK_MODEL_ID and AWS_REGION are already set in DemoApp.xctestplan
+//    (eu.anthropic.claude-haiku-4-5-20251001-v1:0 / eu-west-2) and do not need
+//    to be overridden unless you want a different model or region.
 //
 //    AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY are only needed when not using BEDROCK_API_KEY.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -18,7 +26,19 @@ import UIXCute
 @MainActor
 final class DemoAppUITests: XCTestCase {
 
-    let backend = AgentBackend.ollama(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "gemma4")
+    // Default: AWS Bedrock (Claude Haiku). To switch to a local Ollama model:
+    //
+    //   1. Install and start Ollama:  ollama serve
+    //   2. Pull a model:              ollama pull gemma4   (vision) or ollama pull qwen3:8b (text-only)
+    //   3. Comment out the bedrock line below and uncomment the ollama line.
+    //   4. No BEDROCK_API_KEY needed — remove the XCTSkipUnless guard or set a dummy value.
+    //
+    // For text-only models (qwen3:8b, llama3.2) set perceptionMode: .accessibilityTree in
+    // defaultConfig and UIXCuteConfiguration.maxAccessibilityTreeLines to ~300 to stay
+    // within the model's context window. See docs/SmallModelOptimizationPlan.md for details.
+    let backend = AgentBackend.bedrock
+    //  let backend = AgentBackend.ollama(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "gemma4")   // vision-capable
+    //  let backend = AgentBackend.ollama(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "qwen3:8b", options: OllamaOptions(numCtx: 32768, temperature: 0))
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -99,8 +119,10 @@ final class DemoAppUITests: XCTestCase {
         let app = launchedApp()
         let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
-        try await step(agent, "Tap on Wireless Headphones and add it to the cart, then go back")
-        try await step(agent, "Tap on Bluetooth Speaker and add it to the cart, then go back")
+        try await step(agent, "Tap on Wireless Headphones and add it to the cart, then go back",
+                       expecting: "The Products screen is visible")
+        try await step(agent, "Tap on Bluetooth Speaker and add it to the cart, then go back",
+                       expecting: "The Products screen is visible")
         try await step(agent, "Navigate to the Cart tab")
         try await assert(agent, "The cart shows Wireless Headphones and Bluetooth Speaker with a correct total")
     }
@@ -148,8 +170,7 @@ final class DemoAppUITests: XCTestCase {
         let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, "Navigate to the Profile tab")
-        try await step(agent, "Tap Sign Out")
-        try await assert(agent, "The login screen is shown")
+        try await step(agent, "Tap Sign Out", expecting: "The login screen is visible")
     }
 
     func testTrackOrderRequestsLocationAndShowsMap() async throws {
@@ -158,8 +179,7 @@ final class DemoAppUITests: XCTestCase {
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
         try await step(agent, "Navigate to the Profile tab")
         try await step(agent, "Tap Track Order")
-        try await step(agent, #"Tap the Allow Location Access button, Allow Once"#)
-        try await assert(agent, "A map is visible showing the delivery location")
+        try await step(agent, #"Tap the Allow Location Access button, Allow Once"#, expecting: "A map is visible showing the delivery location")
     }
 
     // MARK: - Agent helpers
@@ -177,6 +197,16 @@ final class DemoAppUITests: XCTestCase {
     private func step(_ agent: UIXCuteAgent, _ instruction: String) async throws {
         do {
             let report = try await agent.step(instruction)
+            attachReport(report)
+        } catch {
+            if let report = await agent.lastExecutionReport { attachReport(report) }
+            throw error
+        }
+    }
+
+    private func step(_ agent: UIXCuteAgent, _ instruction: String, expecting: String) async throws {
+        do {
+            let report = try await agent.step(instruction, expecting: expecting)
             attachReport(report)
         } catch {
             if let report = await agent.lastExecutionReport { attachReport(report) }

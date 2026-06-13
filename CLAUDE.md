@@ -20,7 +20,7 @@ UIXCute is a Swift Package SDK that enables **agentic UI testing** in Xcode. A n
 ```
 Sources/UIXCute/
 ├── Agent/
-│   ├── AgentBackend.swift           # public enum: .bedrock | .ollama(baseURL:model:)
+│   ├── AgentBackend.swift           # public enum: .bedrock | .ollama(baseURL:model:options:)
 │   ├── AgentExecutionReport.swift   # ToolExecutionStep + AgentExecutionReport — QE audit trail
 │   ├── AgentLoop.swift              # actor — agentic loop, XCTest-free; conforms to AgentLoopProtocol
 │   ├── AgentLoopProtocol.swift      # actor protocol: run/step/assert + lastExecutionReport
@@ -107,14 +107,27 @@ The test folder mirrors the source folder so each production file has an obvious
 let agent = UIXCuteAgent(app: app)
 let agent = UIXCuteAgent(app: app, configuration: config)
 
-// Local Ollama
+// Local Ollama — text model (default options)
 let agent = UIXCuteAgent(app: app, backend: .ollama(model: "llama3.2"))
-let agent = UIXCuteAgent(app: app, backend: .ollama(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "qwen3:8b"))
+
+// Local Ollama — small model with tuned options
+let agent = UIXCuteAgent(app: app, backend: .ollama(
+    model: "qwen3:8b",
+    options: OllamaOptions(numCtx: 32768, temperature: 0, keepAlive: "10m")
+))
 ```
 
 `AgentBackend` cases:
 - `.bedrock` — uses `UIXCuteConfiguration.modelId` / `.region`, falling back to `BEDROCK_MODEL_ID` / `AWS_REGION` env vars
-- `.ollama(baseURL:model:)` — default `baseURL` is `http://127.0.0.1:11434` (explicit IPv4 avoids macOS IPv6-first resolution)
+- `.ollama(baseURL:model:options:)` — default `baseURL` is `http://127.0.0.1:11434` (explicit IPv4 avoids macOS IPv6-first resolution); `options` defaults to `OllamaOptions()` (see below)
+
+**`OllamaOptions`** — controls Ollama inference parameters sent in every `/api/chat` request:
+
+| Field | Default | Purpose |
+|---|---|---|
+| `numCtx` | `16384` | Context window size. Set to match the model's actual context window. Silent truncation occurs if the conversation exceeds this. |
+| `temperature` | `0` | Sampling temperature. `0` = deterministic (greedy), best for tool-calling tasks. |
+| `keepAlive` | `"10m"` | How long Ollama keeps the model loaded between requests. Prevents cold-start latency between steps. |
 
 **Vision support by backend:**
 
@@ -138,18 +151,26 @@ UIXCuteAgent (public, XCTest-only)
         ├── builds [MessageContent] via userContent(header:context:)
         │     └── .text(goal + accessibility tree)  +  .image(base64:) if screenshot present
         ├── trims stale context via historyDroppingStaleContext()
-        │     └── droppingStaleScreenshots + droppingStaleAccessibilityTrees:
-        │         keep only the most recent .image block AND the most recent "## Accessibility Tree"
-        │         section; older ones become placeholder text (keeps token cost O(n), not O(n²))
-        │         (.screenshotFallback: fallback decision made in XCUIActionExecutor, not here)
+        │     ├── droppingStaleScreenshots + droppingStaleAccessibilityTrees:
+        │     │   keep only the most recent .image block AND the most recent "## Accessibility Tree"
+        │     │   section; older ones become placeholder text (keeps token cost O(n), not O(n²))
+        │     │   (.screenshotFallback: fallback decision made in XCUIActionExecutor, not here)
+        │     └── cappingHistory: drops middle message-pairs beyond maxHistoryMessagePairs (nil = no cap)
+        │         first (goal) message is always kept; elided middle → single placeholder user message
         ├── sends conversation + tool definitions to LLMClientProtocol
         │     ├── BedrockAgentClient  — translates to Bedrock Converse API (soto v7)
         │     └── OllamaAgentClient  — translates to Ollama /api/chat (URLSession, no extra deps)
         ├── receives AgentTurnResult (text + []ToolCall)
         ├── dispatches each ToolCall to a UITool implementation
-        │     └── UITool returns ToolExecutionResult.success([MessageContent])
+        │     ├── UITool returns ToolExecutionResult.success([MessageContent])
+        │     ├── xcuiError (element not found) → corrective text result, not a throw; consecutive
+        │     │   failures beyond maxConsecutiveToolFailures throw consecutiveToolFailuresExceeded
+        │     ├── repeated-action guard: same (name + input) as last real success → warning prepended
+        │     │   "You already performed this exact action — move to the next part of the goal."
+        │     └── step-budget guard: ≤ 25% of maxSteps remaining → "Only N steps remain" prepended
         ├── auto-appends fresh UIContext to every action's tool result (freshContextBlocks)
         │     └── so the model observes the post-action screen without calling getContext
+        │         tree truncated to maxAccessibilityTreeLines before appending (nil = no limit)
         └── loops until terminate tool is called or limits hit
 
 Registered tools (what the model sees): tap, typeText, scroll, waitForElement, terminate.
@@ -158,7 +179,14 @@ getContext exists as a type but is NOT registered — context is auto-appended a
 
 ### Execution report
 
-`run(goal:)`, `step(_:)`, and `assert(_:)` are all `@discardableResult` and return `AgentExecutionReport`. The report is built by `AgentLoop` regardless of success or failure and stored in `AgentLoop.lastExecutionReport` (a `private(set)` actor property exposed via `UIXCuteAgent.lastExecutionReport`).
+`run(goal:)`, `step(_:)`, `step(_:expecting:)`, and `assert(_:)` are all `@discardableResult` and return `AgentExecutionReport`. The report is built by `AgentLoop` regardless of success or failure and stored in `AgentLoop.lastExecutionReport` (a `private(set)` actor property exposed via `UIXCuteAgent.lastExecutionReport`).
+
+`step(_:expecting:)` injects an explicit success criterion into the turn header so the model uses that as the sole success condition rather than its own heuristic. Useful when a button navigates away (so the element disappears post-tap) or when the post-action screen name differs from what a small model expects.
+
+```swift
+// Step with explicit success criterion — avoids post-navigation hallucination
+try await agent.step("Tap Sign Out", expecting: "The login screen is visible")
+```
 
 ```swift
 public struct ToolExecutionStep: @unchecked Sendable {
@@ -177,6 +205,7 @@ public struct AgentExecutionReport: Sendable {
     public let steps: [ToolExecutionStep]
     public let outcome: Outcome
     public let duration: TimeInterval
+    public let totalTokenUsage: TokenUsage?  // nil for Bedrock; populated by OllamaAgentClient
 }
 ```
 
@@ -264,11 +293,14 @@ public enum MessageContent {
 
 `ToolExecutionResult.success` carries `[MessageContent]` (not a plain `String`), so `getContext` can return an image block alongside text. All other tools wrap their text in `[.text("...")]`.
 
-**Context trimming** — `historyDroppingStaleContext()` composes two module-level free functions (testable without the actor), called by `AgentLoop` before every `converse` request:
+**Context trimming** — `historyDroppingStaleContext()` composes three module-level free functions (testable without the actor), called by `AgentLoop` before every `converse` request:
 - `droppingStaleScreenshots(from:)` — walks `history` front-to-back and replaces every `.image` block except the last with `.text("[screenshot replaced by latest]")`.
 - `droppingStaleAccessibilityTrees(from:)` — replaces every `## Accessibility Tree` section except the last with a placeholder, preserving any text before the marker (e.g. the goal header). Detected via the shared `accessibilityTreeMarker` constant.
+- `cappingHistory(_:maxMessagePairs:)` — when `UIXCuteConfiguration.maxHistoryMessagePairs` is set, keeps the first (goal) message and the N most recent assistant↔tool-result pairs; older middle messages are replaced with a single `cappedHistoryPlaceholder` user message. `nil` = no cap (default).
 
-Both scan top-level blocks and blocks nested inside `.toolResult`. This keeps screenshot **and** accessibility-tree token cost O(n) instead of O(n²) across steps — the key fix for small text-only models, whose context the auto-appended trees would otherwise blow up.
+All three scan top-level blocks and blocks nested inside `.toolResult`. This keeps screenshot **and** accessibility-tree token cost O(n) instead of O(n²) across steps — the key fix for small text-only models, whose context the auto-appended trees would otherwise blow up.
+
+**Tree truncation** — `UIContext.truncatingTree(maxLines:)` returns a copy of the context with the accessibility tree trimmed to `maxLines` lines, appending a `"… N more lines truncated"` marker. Applied in `freshContextBlocks()` and `userContent(header:context:)` using `UIXCuteConfiguration.maxAccessibilityTreeLines` (nil = no limit, default).
 
 **Auto-context** — after every non-`getContext` action tool returns `.success`, `AgentLoop` appends fresh `UIContext.contentBlocks()` to that tool's `toolResult` (see `freshContextBlocks`). The model therefore observes the post-action screen without spending a turn on `getContext`, which is why `getContext` is no longer registered. The auto-appended blocks are NOT included in the execution report's `resultSummary` (that is computed from the original tool result).
 
@@ -343,11 +375,61 @@ Soto conversion extensions (`toBedrockMessage`, `toContentBlock`, `anyToAWSDoc`)
 ollama serve              # start the server (binds to 127.0.0.1:11434)
 ollama pull llama3.2      # pull a text model
 ollama pull llava         # pull a vision-capable model
+ollama pull qwen3:8b      # recommended small text model for UIXCute
 ```
 
 The default `baseURL` is `http://127.0.0.1:11434` (explicit IPv4). On macOS, `localhost` resolves to `::1` (IPv6) first, which fails if Ollama is only bound to IPv4.
 
 For UI test targets that connect to Ollama over plain HTTP, add `NSAllowsLocalNetworking = true` under `NSAppTransportSecurity` in the test target's `Info.plist`.
+
+### Recipe for small local models
+
+Small models (≤ 8B parameters: `qwen3:8b`, `llama3.2`, `gemma3:4b`) need tighter guardrails than large cloud models. Use this configuration as a starting point:
+
+```swift
+let config = UIXCuteConfiguration(
+    maxSteps: 40,
+    perceptionMode: .accessibilityTree,       // no screenshots — small models rarely benefit
+    screenshotMaxDimension: nil,              // irrelevant when not capturing screenshots
+    maxConsecutiveToolFailures: 3,            // abort after 3 back-to-back bad taps (default)
+    maxAccessibilityTreeLines: 300,           // trim very deep trees to ~300 lines
+    maxHistoryMessagePairs: 15,               // cap history at 15 assistant↔result pairs
+)
+
+let agent = UIXCuteAgent(
+    app: app,
+    configuration: config,
+    backend: .ollama(
+        model: "qwen3:8b",
+        options: OllamaOptions(
+            numCtx: 32768,    // match or exceed the model's advertised context window
+            temperature: 0,   // deterministic output — critical for tool-calling reliability
+            keepAlive: "10m"  // keep model loaded across steps to avoid cold-start latency
+        )
+    )
+)
+```
+
+**Why each knob matters for small models:**
+
+| Knob | Why it matters |
+|---|---|
+| `perceptionMode: .accessibilityTree` | Small text-only models ignore screenshots; sending them inflates tokens and adds latency |
+| `maxAccessibilityTreeLines: 300` | Deep trees (~500+ lines) eat the context window before the model sees tool results |
+| `maxHistoryMessagePairs: 15` | Long conversations push early context out of the `num_ctx` window, causing silent truncation by Ollama |
+| `OllamaOptions.numCtx` | Must be set explicitly — Ollama's default (often 2048) silently truncates long conversations |
+| `OllamaOptions.temperature: 0` | Greedy sampling makes tool-call argument formatting consistent; non-zero temp causes JSON/schema drift |
+| `maxConsecutiveToolFailures: 3` | Prevents the model from looping on a hallucinated element until `maxSteps` kills the run |
+
+**Use `step(_:expecting:)` for navigation steps:** when a button navigates away and therefore disappears from the next screen, small models may misread this as failure. Provide the expected post-action state explicitly:
+
+```swift
+// Without expecting: model sees Sign Out gone, reports failure
+try await agent.step("Tap Sign Out")
+
+// With expecting: model judges against the stated criterion instead
+try await agent.step("Tap Sign Out", expecting: "The login screen is visible")
+```
 
 ### Swift 6 / concurrency notes
 

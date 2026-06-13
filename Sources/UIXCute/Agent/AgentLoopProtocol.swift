@@ -8,5 +8,8 @@ public protocol AgentLoopProtocol: Actor {
     func step(_ instruction: String) async throws -> AgentExecutionReport
 
     @discardableResult
+    func step(_ instruction: String, expecting successCriterion: String) async throws -> AgentExecutionReport
+
+    @discardableResult
     func assert(_ condition: String) async throws -> AgentExecutionReport
 }

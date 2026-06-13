@@ -2,7 +2,7 @@ import Foundation
 import os
 
 /// System prompt injected at the start of every conversation.
-private let systemPrompt = """
+let systemPrompt = """
 You are an expert iOS QA engineer performing automated UI testing using XCUIAutomation.
 Your job is to interact with an iOS app and complete the test goal described by the user.
 
@@ -24,19 +24,21 @@ Guidelines:
 - For assertion tasks: evaluate the condition against the current UI context and call `terminate` immediately.
 - NEVER repeat an action you have already performed successfully.
 
+Judging success:
+- When you tap a navigating control (Sign In, Log Out, Submit, Confirm, Back), that button
+  will DISAPPEAR from the next UI state — this is normal and means the action SUCCEEDED.
+  Never call terminate(success: false) just because an element you just tapped is no longer
+  visible; instead read what screen appeared and judge against the goal.
+- Judge success against the LITERAL goal text. Do not invent screen names or flows that the
+  goal did not mention. For example: if the goal says "log in", any post-login screen
+  (product list, dashboard, home) counts as success — do not demand a specific screen name.
+- If an explicit "Expected result" is provided with the instruction, use that as the sole
+  success criterion; ignore your own assumptions about what the screen should look like.
+
 Entering text:
 - To fill a `TextField` or `SecureTextField`, ALWAYS use `typeText` — never `tap`.
   Pass the field's `identifier` (preferred) or `label` plus the `text` to type.
-  Example: typeText(identifier: "email_field", text: "user@example.com")
-  Example: typeText(identifier: "password_field", text: "secret123")
 - Use `tap` only for Buttons, Cells, Tabs, and other non-text interactive elements.
-
-Accessibility tree format:
-  Each line shows: Element type, identifier (if any), label (if any), value (if any).
-  Examples:
-    Button,          id="login_button",   label="Sign In"
-    TextField,       id="email_field",    placeholderValue="Email"
-    SecureTextField, id="password_field", placeholderValue="Password"
 """
 
 /// Core agentic loop — drives the conversation with Bedrock and dispatches tool calls.
@@ -52,6 +54,14 @@ actor AgentLoop: AgentLoopProtocol {
     private var executionSteps: [ToolExecutionStep] = []
     private var stepCounter: Int = 0
     private var runStartTime: Date = Date()
+    private var totalInputTokens: Int = 0
+    private var totalOutputTokens: Int = 0
+    private var consecutiveToolFailures: Int = 0
+    /// Set by `executeToolCall` to signal whether the most recent call converted a `xcuiError`
+    /// into a corrective tool result rather than performing a real action.
+    private var lastToolCallWasFailure: Bool = false
+    /// Key of the last *real* (non-error) successful tool call, used for repeated-action detection.
+    private var lastSuccessfulCallKey: String? = nil
     private(set) var lastExecutionReport: AgentExecutionReport?
 
     init(
@@ -93,9 +103,27 @@ actor AgentLoop: AgentLoopProtocol {
     /// Execute a single user instruction (step-by-step mode).
     @discardableResult
     func step(_ instruction: String) async throws -> AgentExecutionReport {
+        try await step(instruction, expecting: nil)
+    }
+
+    func step(_ instruction: String, expecting successCriterion: String) async throws -> AgentExecutionReport {
+        try await step(instruction, expecting: Optional(successCriterion))
+    }
+
+    /// Execute a single user instruction with an explicit success criterion.
+    ///
+    /// Use this when the default success heuristic is ambiguous — e.g. when tapping a button
+    /// navigates away so the button disappears, or when the post-action screen name differs
+    /// from what a small model might expect.
+    ///
+    /// ```swift
+    /// try await agent.step("Tap Sign Out", expecting: "The login screen is visible")
+    /// ```
+    @discardableResult
+    func step(_ instruction: String, expecting successCriterion: String?) async throws -> AgentExecutionReport {
         resetTrace()
         let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
-        let header = """
+        var header = """
             Carry out the following instruction, then call terminate.
             Instruction: \(instruction)
 
@@ -109,9 +137,11 @@ actor AgentLoop: AgentLoopProtocol {
             - Call terminate(success: true) once everything is done and the UI confirms it.
             - Call terminate(success: false, reason: <why>) only if an element cannot be found \
             or an action had no effect after one scroll-and-retry.
-
-            Current UI state:
             """
+        if let criterion = successCriterion {
+            header += "\n- Expected result: \(criterion)"
+        }
+        header += "\n\nCurrent UI state:"
         let userMessage = ConversationMessage(
             role: .user,
             content: userContent(header: header, context: context)
@@ -151,6 +181,11 @@ actor AgentLoop: AgentLoopProtocol {
         executionSteps = []
         stepCounter = 0
         runStartTime = Date()
+        totalInputTokens = 0
+        totalOutputTokens = 0
+        consecutiveToolFailures = 0
+        lastToolCallWasFailure = false
+        lastSuccessfulCallKey = nil
     }
 
     private func runLoop(goal: String) async throws -> AgentExecutionReport {
@@ -172,11 +207,15 @@ actor AgentLoop: AgentLoopProtocol {
     }
 
     private func buildReport(goal: String, outcome: AgentExecutionReport.Outcome) -> AgentExecutionReport {
-        AgentExecutionReport(
+        let usage: TokenUsage? = totalInputTokens > 0 || totalOutputTokens > 0
+            ? TokenUsage(inputTokens: totalInputTokens, outputTokens: totalOutputTokens)
+            : nil
+        return AgentExecutionReport(
             goal: goal,
             steps: executionSteps,
             outcome: outcome,
-            duration: Date().timeIntervalSince(runStartTime)
+            duration: Date().timeIntervalSince(runStartTime),
+            totalTokenUsage: usage
         )
     }
 
@@ -204,6 +243,11 @@ actor AgentLoop: AgentLoopProtocol {
                 messages: outgoing,
                 tools: tools.values.map { $0.definition }
             )
+            if let usage = response.tokenUsage {
+                totalInputTokens += usage.inputTokens
+                totalOutputTokens += usage.outputTokens
+                log("[step \(steps)] tokens: in=\(usage.inputTokens) out=\(usage.outputTokens) (run total: in=\(totalInputTokens) out=\(totalOutputTokens))")
+            }
             let responseText = response.content.compactMap {
                 if case .text(let t) = $0, !t.isEmpty { return t } else { return nil }
             }.joined(separator: " ")
@@ -230,6 +274,7 @@ actor AgentLoop: AgentLoopProtocol {
 
             // Execute each tool call and collect results
             var toolResultContents: [MessageContent] = []
+            var turnHadRealAction = false
             for call in response.toolCalls {
                 let inputDesc = call.input.map { "\($0.key): \"\($0.value)\"" }.sorted().joined(separator: ", ")
                 log("[step \(steps)] ⚙ \(call.name)(\(inputDesc))")
@@ -255,6 +300,7 @@ actor AgentLoop: AgentLoopProtocol {
 
                 switch result {
                 case .terminate(let success, let reason):
+                    consecutiveToolFailures = 0
                     let summary = success ? "Test terminated successfully." : "Test terminated: \(reason)"
                     toolResultContents.append(.toolResult(id: call.id, content: [.text(summary)], isError: !success))
                     history.append(ConversationMessage(role: .user, content: toolResultContents))
@@ -264,9 +310,24 @@ actor AgentLoop: AgentLoopProtocol {
                         throw UIXCuteError.agentTerminatedWithFailure(reason: reason)
                     }
                 case .success(let contents):
+                    if !lastToolCallWasFailure {
+                        turnHadRealAction = true
+                    }
+                    // Repeated-action detection: warn when the model calls the same tool with the
+                    // same input as the previous real (non-error) action. Only fires on genuine
+                    // successes — xcuiError corrective turns don't count.
+                    var resultContents = Array(contents)
+                    if !lastToolCallWasFailure {
+                        let key = callKey(call)
+                        if key == lastSuccessfulCallKey {
+                            resultContents.insert(.text(
+                                "You already performed this exact action — do not repeat it; move to the next part of the goal."
+                            ), at: 0)
+                        }
+                        lastSuccessfulCallKey = key
+                    }
                     // Auto-append fresh UI state so the model observes the post-action screen
                     // without spending a turn on `getContext`. `getContext` already includes it.
-                    var resultContents = contents
                     if call.name != GetContextTool.toolName {
                         resultContents.append(contentsOf: await freshContextBlocks())
                     }
@@ -274,7 +335,31 @@ actor AgentLoop: AgentLoopProtocol {
                 }
             }
 
+            // Count consecutive failures once per LLM turn, not once per tool call in a batch.
+            // A turn where any tool call succeeded (real action) resets the counter; a turn where
+            // every call was an xcuiError increments it by one regardless of batch size.
+            if turnHadRealAction {
+                consecutiveToolFailures = 0
+            } else {
+                consecutiveToolFailures += 1
+                let limit = configuration.maxConsecutiveToolFailures
+                if limit > 0 && consecutiveToolFailures >= limit {
+                    throw UIXCuteError.consecutiveToolFailuresExceeded(count: consecutiveToolFailures)
+                }
+            }
+
             if !toolResultContents.isEmpty {
+                // Step-budget awareness: once ≥ 75% of maxSteps are consumed, warn the model so
+                // it wraps up rather than spinning until the hard limit kills the run.
+                let stepsRemaining = configuration.maxSteps - steps - 1
+                let budgetThreshold = max(1, configuration.maxSteps / 4)
+                if stepsRemaining <= budgetThreshold,
+                   case .toolResult(let bid, var bcontent, let berr) = toolResultContents[0] {
+                    bcontent.insert(.text(
+                        "Only \(stepsRemaining) step\(stepsRemaining == 1 ? "" : "s") remain — finish the goal or call terminate."
+                    ), at: 0)
+                    toolResultContents[0] = .toolResult(id: bid, content: bcontent, isError: berr)
+                }
                 history.append(ConversationMessage(role: .user, content: toolResultContents))
             }
 
@@ -291,39 +376,63 @@ actor AgentLoop: AgentLoopProtocol {
     private func freshContextBlocks() async -> [MessageContent] {
         do {
             let context = try await executor.captureContext(perceptionMode: configuration.perceptionMode)
-            return context.contentBlocks()
+            return context.truncatingTree(maxLines: configuration.maxAccessibilityTreeLines).contentBlocks()
         } catch {
             return [.text("(could not capture updated UI state: \(error.localizedDescription))")]
         }
     }
 
     private func userContent(header: String, context: UIContext) -> [MessageContent] {
+        let capped = context.truncatingTree(maxLines: configuration.maxAccessibilityTreeLines)
         var textParts: [String] = [header]
-        if let tree = context.accessibilityTree {
+        if let tree = capped.accessibilityTree {
             textParts.append("\(accessibilityTreeMarker)\n\(tree)")
-        } else if context.screenshotBase64 == nil {
+        } else if capped.screenshotBase64 == nil {
             textParts.append("(no UI context available)")
         }
         var blocks: [MessageContent] = [.text(textParts.joined(separator: "\n\n"))]
-        if let b64 = context.screenshotBase64 {
+        if let b64 = capped.screenshotBase64 {
             blocks.append(.image(base64: b64))
         }
         return blocks
     }
 
     private func historyDroppingStaleContext() -> [ConversationMessage] {
-        droppingStaleAccessibilityTrees(from: droppingStaleScreenshots(from: history))
+        let trimmed = droppingStaleAccessibilityTrees(from: droppingStaleScreenshots(from: history))
+        return cappingHistory(trimmed, maxMessagePairs: configuration.maxHistoryMessagePairs)
+    }
+
+    /// Returns a stable string key for a tool call used by repeated-action detection.
+    private func callKey(_ call: ToolCall) -> String {
+        let pairs = call.input.sorted { $0.key < $1.key }
+            .map { "\($0.key)=\(String(describing: $0.value))" }
+            .joined(separator: ",")
+        return "\(call.name)|\(pairs)"
     }
 
     private func executeToolCall(_ call: ToolCall) async throws -> ToolExecutionResult {
         guard let tool = tools[call.name] else {
+            lastToolCallWasFailure = false
             return .success([.text("Unknown tool '\(call.name)' — skipping.")])
         }
         do {
-            return try await tool.execute(input: call.input, executor: executor)
+            let result = try await tool.execute(input: call.input, executor: executor)
+            lastToolCallWasFailure = false
+            return result
         } catch let error as UIXCuteError {
+            // xcuiError (element not found) → corrective message so the model can self-correct on
+            // the next turn instead of aborting the run. Auto-context appends the fresh tree.
+            // All other UIXCuteErrors (terminate, timeout, assertion) still propagate.
+            if case .xcuiError(let underlying) = error {
+                lastToolCallWasFailure = true
+                return .success([.text(
+                    "Action failed: \(underlying.localizedDescription). " +
+                    "Re-read the current UI state below and choose a different element or approach."
+                )])
+            }
             throw error
         } catch {
+            lastToolCallWasFailure = false
             return .success([.text("Tool '\(call.name)' error: \(error.localizedDescription)")])
         }
     }
@@ -435,4 +544,30 @@ private func replacingStaleTree(in block: MessageContent, toReplace: Int, replac
     default:
         return block
     }
+}
+
+// MARK: - History window cap (free function for testability)
+
+/// Placeholder substituted for the elided middle of a capped history.
+let cappedHistoryPlaceholder = "[earlier conversation history removed to stay within context limit]"
+
+/// Returns `history` capped to `maxMessagePairs` assistant↔tool-result pairs, always keeping
+/// the first message (the goal). When the history is within the limit it is returned unchanged.
+/// Middle messages that are elided are replaced with a single placeholder user message so the
+/// model still receives a syntactically valid conversation.
+///
+/// A "pair" is one assistant turn plus the following user turn (tool results + auto-context),
+/// so `maxMessagePairs = 5` keeps up to 10 messages after the goal.
+func cappingHistory(_ history: [ConversationMessage], maxMessagePairs: Int?) -> [ConversationMessage] {
+    guard let limit = maxMessagePairs, limit > 0 else { return history }
+    // history[0] = initial goal message; the rest are assistant/user pairs.
+    let tail = history.dropFirst()
+    let maxTailMessages = limit * 2
+    guard tail.count > maxTailMessages else { return history }
+    let kept = Array(tail.suffix(maxTailMessages))
+    let placeholder = ConversationMessage(
+        role: .user,
+        content: [.text(cappedHistoryPlaceholder)]
+    )
+    return [history[0], placeholder] + kept
 }

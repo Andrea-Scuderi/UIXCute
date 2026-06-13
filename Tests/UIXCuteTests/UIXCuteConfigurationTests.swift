@@ -35,3 +35,21 @@ import Foundation
 @Test func defaultConfiguration_logFileURLIsNil() {
     #expect(UIXCuteConfiguration.default.logFileURL == nil)
 }
+
+@Test func maxAccessibilityTreeLines_roundtrip() {
+    let config = UIXCuteConfiguration(maxAccessibilityTreeLines: 300)
+    #expect(config.maxAccessibilityTreeLines == 300)
+}
+
+@Test func maxAccessibilityTreeLines_defaultIsNil() {
+    #expect(UIXCuteConfiguration.default.maxAccessibilityTreeLines == nil)
+}
+
+@Test func maxHistoryMessagePairs_roundtrip() {
+    let config = UIXCuteConfiguration(maxHistoryMessagePairs: 10)
+    #expect(config.maxHistoryMessagePairs == 10)
+}
+
+@Test func maxHistoryMessagePairs_defaultIsNil() {
+    #expect(UIXCuteConfiguration.default.maxHistoryMessagePairs == nil)
+}

@@ -23,6 +23,7 @@ ollama pull qwen3:8b          # strong reasoning, text-only
 ollama pull llava             # vision-capable
 ollama pull qwen2.5vl         # vision-capable, strong on UI screenshots
 ollama pull gemma3:12b        # vision-capable
+ollama pull gemma4            # vision-capable, best overall for UIXCute
 ```
 
 ---
@@ -35,6 +36,7 @@ ollama pull gemma3:12b        # vision-capable
 | `qwen2.5vl` | ✓ | Strong on UI screenshots |
 | `llama3.2-vision` | ✓ | |
 | `gemma3:12b` | ✓ | Downsamples to ~896 px internally |
+| `gemma4` | ✓ | Best overall — strong reasoning and vision |
 | `llama3.2`, `qwen3:8b` | ✗ | Use `.accessibilityTree` perception mode |
 
 For text-only models set `perceptionMode: .accessibilityTree` (the default) — sending screenshots will fail or be ignored. For vision models, `.screenshotFallback` or `.screenshotAndAccessibilityTree` work well.
@@ -104,7 +106,7 @@ UI test targets that connect to Ollama over plain HTTP need App Transport Securi
 | Model type | Recommended `perceptionMode` |
 |---|---|
 | Text-only (`llama3.2`, `qwen3:8b`) | `.accessibilityTree` *(default)* |
-| Vision (`llava`, `qwen2.5vl`, `gemma3:12b`) | `.screenshotFallback` |
+| Vision (`llava`, `qwen2.5vl`, `gemma3:12b`, `gemma4`) | `.screenshotFallback` |
 | Vision (always want both) | `.screenshotAndAccessibilityTree` |
 
 `.screenshotFallback` is the safest choice for vision models: it uses the accessibility tree when it is non-empty (fast and cheap) and falls back to a screenshot only when the tree is empty (WebViews, game scenes, canvas views).

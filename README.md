@@ -117,6 +117,16 @@ func testLoginStepByStep() async throws {
 
 Step-by-step agents share conversation history across calls, so each step knows what happened before.
 
+Use `step(_:expecting:)` to supply an explicit success criterion — useful when a button navigates away (so the element disappears post-tap) or when a small model misreads a valid post-action screen as failure:
+
+```swift
+// Without expecting: model sees "Sign Out" gone and may report failure
+try await agent.step("Tap Sign Out")
+
+// With expecting: model judges success against the stated criterion instead
+try await agent.step("Tap Sign Out", expecting: "The login screen is visible")
+```
+
 ### Execution reports
 
 Every `run`, `step`, and `assert` call returns an `AgentExecutionReport` — a structured trace of every tool the agent invoked, in order. The return value is `@discardableResult`, so existing tests compile unchanged.
@@ -181,7 +191,7 @@ See `DemoApp/DemoAppUITests/DemoAppUITests.swift` for a complete implementation 
 
 ```swift
 let config = UIXCuteConfiguration(
-    modelId: "us.anthropic.claude-sonnet-4-5-20251001-v1:0", // override model
+    modelId: "us.anthropic.claude-sonnet-4-6-v1:0",          // override model
     region: "eu-west-1",                                      // override AWS region
     maxSteps: 60,                                             // max agent loop iterations
     stepTimeout: 10,                                          // seconds per XCUI action
