@@ -106,6 +106,10 @@ actor AgentLoop: AgentLoopProtocol {
         try await step(instruction, expecting: nil)
     }
 
+    func step(_ instruction: String, expecting successCriterion: String) async throws -> AgentExecutionReport {
+        try await step(instruction, expecting: Optional(successCriterion))
+    }
+
     /// Execute a single user instruction with an explicit success criterion.
     ///
     /// Use this when the default success heuristic is ambiguous — e.g. when tapping a button

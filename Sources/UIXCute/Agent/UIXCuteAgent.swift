@@ -135,11 +135,7 @@ public actor UIXCuteAgent {
     /// - Throws: `UIXCuteError` if the instruction cannot be completed.
     @discardableResult
     public func step(_ instruction: String, expecting successCriterion: String) async throws -> AgentExecutionReport {
-        if let agentLoop = loop as? AgentLoop {
-            return try await agentLoop.step(instruction, expecting: successCriterion)
-        }
-        // Fallback for custom AgentLoopProtocol implementations: append the criterion inline.
-        return try await loop.step("\(instruction)\nExpected result: \(successCriterion)")
+        try await loop.step(instruction, expecting: successCriterion)
     }
 
     /// Verify that a condition is true in the current UI state.
