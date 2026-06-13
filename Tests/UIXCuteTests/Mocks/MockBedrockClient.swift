@@ -7,12 +7,21 @@ final class MockBedrockAgentClient: LLMClientProtocol, @unchecked Sendable {
         let toolCalls: [ToolCall]
         let text: String
         let stopReason: AgentStopReason
+        let tokenUsage: TokenUsage?
 
-        static func toolUse(id: String = "t1", name: String, input: [String: Any] = [:]) -> ScriptedResponse {
+        init(toolCalls: [ToolCall], text: String, stopReason: AgentStopReason, tokenUsage: TokenUsage? = nil) {
+            self.toolCalls = toolCalls
+            self.text = text
+            self.stopReason = stopReason
+            self.tokenUsage = tokenUsage
+        }
+
+        static func toolUse(id: String = "t1", name: String, input: [String: Any] = [:], tokenUsage: TokenUsage? = nil) -> ScriptedResponse {
             ScriptedResponse(
                 toolCalls: [ToolCall(id: id, name: name, input: input)],
                 text: "",
-                stopReason: .toolUse
+                stopReason: .toolUse,
+                tokenUsage: tokenUsage
             )
         }
 
@@ -53,7 +62,8 @@ final class MockBedrockAgentClient: LLMClientProtocol, @unchecked Sendable {
         return AgentTurnResult(
             content: content,
             toolCalls: r.toolCalls,
-            stopReason: r.stopReason
+            stopReason: r.stopReason,
+            tokenUsage: r.tokenUsage
         )
     }
 }

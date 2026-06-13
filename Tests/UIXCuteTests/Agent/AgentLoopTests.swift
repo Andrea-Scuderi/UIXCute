@@ -533,3 +533,34 @@ private func makeHistory(pairs: Int) -> [ConversationMessage] {
     }.count
     #expect(captureCount == 2)
 }
+
+@Test func agentLoop_accumulatesTokenUsageFromClient() async throws {
+    // Verifies that AgentLoop sums tokenUsage across turns and surfaces it in the report.
+    // Mirrors the fix to BedrockAgentClient.parseResponse which previously omitted tokenUsage,
+    // leaving totalTokenUsage nil for every Bedrock run.
+    let executor = MockActionExecutor()
+    let client = MockBedrockAgentClient()
+    client.responses = [
+        .toolUse(
+            name: "tap", input: ["label": "Login"],
+            tokenUsage: TokenUsage(inputTokens: 100, outputTokens: 20)
+        ),
+        .terminate(
+            success: true, reason: "done"
+        ),
+    ]
+    // Manually set tokenUsage on the terminate response (terminate helper uses toolUse helper)
+    client.responses[1] = MockBedrockAgentClient.ScriptedResponse(
+        toolCalls: client.responses[1].toolCalls,
+        text: "",
+        stopReason: .toolUse,
+        tokenUsage: TokenUsage(inputTokens: 50, outputTokens: 10)
+    )
+    let config = UIXCuteConfiguration(maxSteps: 5, totalTimeout: 30)
+    let loop = AgentLoop(client: client, executor: executor, configuration: config)
+    let report = try await loop.run(goal: "Tap login")
+
+    let usage = try #require(report.totalTokenUsage, "totalTokenUsage must not be nil when client provides usage")
+    #expect(usage.inputTokens == 150)
+    #expect(usage.outputTokens == 30)
+}
