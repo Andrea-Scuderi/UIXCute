@@ -149,3 +149,85 @@ Alternatively, run with a retry or add an explicit `assert` after the login step
 | Medium | Suppress the "Not Now" banner in UI test builds via a launch argument to reduce step noise |
 | Medium | Standardise login step wording to include the expected post-login screen name |
 | Low | Add a retry wrapper or explicit assert after login for the Track Order test to guard against non-deterministic gemma4 reasoning |
+
+---
+
+## Post-Optimization Run (Phases 1–6, 2026-06-13)
+
+**Backend:** Ollama `gemma4` (same model, same simulator)  
+**Total duration:** 1125.9 s (~18.8 min)  
+**Result: 9/10 passed** (↑ from 7/10 baseline)
+
+| Test | Result | Duration | vs Baseline |
+|------|--------|----------|-------------|
+| testLoginWithValidCredentials | ✓ pass | 37.1 s | ≈ same (37.2 s) |
+| testLoginWithInvalidCredentials | ✓ pass | 44.0 s | ≈ same (45.6 s) |
+| testBrowseAndAddProductToCart | ✓ pass | 94.1 s | ≈ same (104.0 s) |
+| testEmptyCartShowsPlaceholder | ✓ pass | 80.4 s | ≈ same (82.5 s) |
+| testFullCheckoutFlow | ✓ pass | 178.6 s | ↑ longer (132.2 s) — two corrective back-nav messages, then self-corrected |
+| testSearchProducts | ✓ pass | 83.2 s | ≈ same (87.5 s) |
+| testProfileShowsUsername | ✓ pass | 74.3 s | ≈ same (77.2 s) |
+| testSignOut | **✓ pass** | 93.6 s | **was FAIL** — fixed by `step(_:expecting:)` |
+| testTrackOrderRequestsLocationAndShowsMap | **✓ pass** | 132.9 s | **was FAIL** — fixed by "Judging success" prompt + `step(_:expecting:)` |
+| testAddMultipleItemsAndCheckCart | ✗ fail | 307.7 s | still FAIL (different mode: timeout vs crash) |
+
+### testAddMultipleItemsAndCheckCart — remaining failure analysis
+
+**Error:** `timeout(180.0)` (previously: `xcuiError` crash on `label="<"`)
+
+**Progress vs baseline:** The Phase 3 xcuiError→corrective conversion is working — the bad back-button taps (`label=Back`, `label=<`) are no longer crashes. Instead they return corrective messages and the model retries. However, gemma4 cannot locate a valid back navigation element on the Product Detail screen and exhausts the 180 s `totalTimeout` retrying.
+
+**Root cause (unchanged):** The Product Detail screen's back button has no stable accessibility identifier, and its label changes based on navigation stack depth. gemma4 cycles through `label=Back` and `label=<` (both corrective-failures), then loops until timeout.
+
+**Fix required (app-side):** Add `accessibilityIdentifier = "back_button"` (or equivalent) to the back button in the Product Detail screen. This is an app change, not an SDK change.
+
+---
+
+## Phase 7 Optimization Summary
+
+The following SDK changes address the three failures above. Details of what was applied:
+
+### Changes applied
+
+| Phase | Change | Addresses |
+|-------|--------|-----------|
+| 2 | `OllamaOptions.numCtx = 16384` sent in every request | Silent Ollama context truncation on long runs |
+| 3 | `xcuiError` converted to corrective tool result (not a throw) | `testAddMultipleItemsAndCheckCart` crash on `label="<"` |
+| 3 | Fuzzy element matching (case-insensitive, then substring) in `tap`/`typeText` | Robustness against label capitalisation drift |
+| 3 | `maxConsecutiveToolFailures` guard (default 3) | Prevents infinite bad-tap loops |
+| 3 | Tool input coercion (`Bool` from string, `Double` from string, direction case-folding) | Small-model JSON schema non-conformance |
+| 4 | "Judging success" system prompt section (disappearing buttons, LITERAL goal) | `testSignOut` and `testTrackOrderRequestsLocationAndShowsMap` reasoning errors |
+| 4 | `step(_:expecting:)` overload with explicit success criterion | `testSignOut` — provides the expected post-navigation screen as the sole criterion |
+| 5 | `maxAccessibilityTreeLines` + `UIContext.truncatingTree` | Token overflow from deep accessibility trees |
+| 5 | `maxHistoryMessagePairs` + `cappingHistory` | Context window overflow on long multi-step runs |
+| 6 | Repeated-action detection (warns model after identical consecutive tool call) | Hallucinated-loop prevention (`testAddMultipleItemsAndCheckCart`) |
+| 6 | Step-budget awareness (countdown injected at ≤ 25% remaining) | Prevents time-wasting near the step limit |
+
+### Expected re-run configuration
+
+```swift
+let config = UIXCuteConfiguration(
+    maxSteps: 40,
+    perceptionMode: .accessibilityTree,
+    maxConsecutiveToolFailures: 3,
+    maxAccessibilityTreeLines: 300,
+    maxHistoryMessagePairs: 15
+)
+let backend = AgentBackend.ollama(
+    model: "gemma4",   // or qwen3:8b for more reliable tool-calling
+    options: OllamaOptions(numCtx: 32768, temperature: 0, keepAlive: "10m")
+)
+```
+
+`testSignOut` should be updated to use `step(_:expecting:)`:
+```swift
+try await agent.step("Tap Sign Out", expecting: "The login screen is visible")
+```
+
+`testTrackOrderRequestsLocationAndShowsMap` login step should include the expected post-login screen:
+```swift
+try await agent.step(
+    #"Log in with email "user@example.com" and password "password123""#,
+    expecting: "The Products screen is visible"
+)
+```
