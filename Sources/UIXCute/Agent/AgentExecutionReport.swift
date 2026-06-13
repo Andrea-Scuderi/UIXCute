@@ -23,6 +23,6 @@ public struct AgentExecutionReport: Sendable {
     public let outcome: Outcome
     public let duration: TimeInterval
     /// Aggregate token counts across all converse turns in the run.
-    /// `nil` when no backend in the run reported token usage (e.g. Bedrock before Phase 2).
+    /// `nil` when no backend reported token usage.
     public let totalTokenUsage: TokenUsage?
 }
