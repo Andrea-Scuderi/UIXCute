@@ -69,3 +69,16 @@ import Testing
     }
     #expect(b64 == "iVBORw0KGgo=")
 }
+
+@Test func screenshotOnly_nilTree_contentBlocksHasImageOnly() {
+    // Regression: when accessibilityTree is nil (screenshotOnly mode) and a SpringBoard alert
+    // was active, captureContext used to build UIContext with a non-nil accessibilityTree
+    // containing only the alert section, causing contentBlocks() to emit an extra .text block.
+    // captureContext now guards on tree != nil before calling appendingSystemAlertSection.
+    let ctx = UIContext(accessibilityTree: nil, screenshotBase64: "iVBORw0KGgo=")
+    let blocks = ctx.contentBlocks()
+    #expect(blocks.count == 1)
+    if case .image = blocks[0] { } else {
+        Issue.record("Expected a single .image block, got \(blocks[0])")
+    }
+}

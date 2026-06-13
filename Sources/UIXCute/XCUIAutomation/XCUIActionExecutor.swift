@@ -171,7 +171,15 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
             // Record whether an alert was present so tap() can guard its SpringBoard fallback.
             let activeAlert = activeSystemAlert()
             lastCaptureHadSystemAlert = activeAlert != nil
-            let mergedTree = appendingSystemAlertSection(to: tree, alert: activeAlert)
+            // Only merge the alert section into the tree when a tree is present. When tree is nil
+            // (e.g. .screenshotOnly), a vision model observes the alert in the screenshot;
+            // introducing a text block would break the no-text contract of that perception mode.
+            let mergedTree: String?
+            if let tree {
+                mergedTree = appendingSystemAlertSection(to: tree, alert: activeAlert)
+            } else {
+                mergedTree = nil
+            }
 
             return UIContext(accessibilityTree: mergedTree, screenshotBase64: screenshot)
         }
@@ -179,8 +187,8 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
 
     /// If `alert` is non-nil, returns `tree` with a clearly delimited
     /// `## System Alert (SpringBoard)` section appended (listing the alert's tappable buttons).
-    /// Returns `tree` unchanged when `alert` is nil. Builds a fresh string even when
-    /// `tree` is nil (e.g. `.screenshotOnly`) so the model still gets the button labels.
+    /// Returns `tree` unchanged when `alert` is nil. Returns `nil` when `tree` is `nil`
+    /// (callers must not invoke this when no tree is available).
     @MainActor
     private func appendingSystemAlertSection(to tree: String?, alert: XCUIElement?) -> String? {
         guard let alert else { return tree }
