@@ -447,3 +447,44 @@ struct OllamaAgentClientTests {
         #expect(report.steps.contains { $0.toolName == "terminate" })
     }
 }
+
+// MARK: - JSONValue decoding
+
+@Suite struct JSONValueDecodingTests {
+    private func decode(_ json: String) throws -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+    }
+
+    @Test func integer1DecodesAsNumber() throws {
+        // Before the fix, `1` decoded as .bool(true) because Bool was tried first.
+        guard case .number(let v) = try decode("1") else {
+            Issue.record("Expected .number, got something else")
+            return
+        }
+        #expect(v == 1.0)
+    }
+
+    @Test func integer0DecodesAsNumber() throws {
+        guard case .number(let v) = try decode("0") else {
+            Issue.record("Expected .number, got something else")
+            return
+        }
+        #expect(v == 0.0)
+    }
+
+    @Test func trueLiteralDecodesAsBool() throws {
+        guard case .bool(let v) = try decode("true") else {
+            Issue.record("Expected .bool, got something else")
+            return
+        }
+        #expect(v == true)
+    }
+
+    @Test func falseLiteralDecodesAsBool() throws {
+        guard case .bool(let v) = try decode("false") else {
+            Issue.record("Expected .bool, got something else")
+            return
+        }
+        #expect(v == false)
+    }
+}
