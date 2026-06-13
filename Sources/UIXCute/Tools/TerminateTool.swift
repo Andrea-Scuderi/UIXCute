@@ -16,14 +16,20 @@ public struct TerminateTool: UITool {
                     "description": "Human-readable explanation of the outcome."
                 ]
             ],
-            "required": ["success", "reason"]
+            "required": ["success"]
         ]
     )
 
     public init() {}
 
     public func execute(input: [String: Any], executor: any ActionExecutorProtocol) async throws -> ToolExecutionResult {
-        guard let success = input["success"] as? Bool else {
+        // Accept Bool or "true"/"false" string — small models occasionally emit the string form.
+        let success: Bool
+        if let b = input["success"] as? Bool {
+            success = b
+        } else if let s = input["success"] as? String {
+            success = s.lowercased() == "true"
+        } else {
             throw UIXCuteError.malformedToolInput(tool: "terminate", detail: "'success' (Bool) is required")
         }
         let reason = (input["reason"] as? String) ?? "(no reason provided)"

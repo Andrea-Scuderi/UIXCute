@@ -55,6 +55,11 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
                 element.tap()
                 return
             }
+            // Fuzzy label fallback: case-insensitive exact then substring match.
+            if let lbl = label, let fuzzy = findElementFuzzyLabel(lbl, elementType: elementType) {
+                fuzzy.tap()
+                return
+            }
             // The app tree has no such element. Fall back to SpringBoard only when the last
             // captured context already showed a system alert — i.e. the model was explicitly
             // told about it and likely intended to tap one of its buttons. Without this guard
@@ -72,14 +77,20 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     func typeText(_ text: String, identifier: String?, label: String?, clearFirst: Bool) async throws {
         try await MainActor.run {
             let element = findElement(identifier: identifier, label: label, elementType: "textField")
-            guard element.waitForExistence(timeout: stepTimeout) else {
-                throw UIXCuteError.xcuiError(underlying: XCUIError.elementNotFound(identifier: identifier, label: label))
+            if element.waitForExistence(timeout: stepTimeout) {
+                element.tap()
+                if clearFirst { element.clearText() }
+                element.typeText(text)
+                return
             }
-            element.tap()
-            if clearFirst {
-                element.clearText()
+            // Fuzzy label fallback for text fields.
+            if let lbl = label, let fuzzy = findElementFuzzyLabel(lbl, elementType: "textField") {
+                fuzzy.tap()
+                if clearFirst { fuzzy.clearText() }
+                fuzzy.typeText(text)
+                return
             }
-            element.typeText(text)
+            throw UIXCuteError.xcuiError(underlying: XCUIError.elementNotFound(identifier: identifier, label: label))
         }
     }
 
@@ -96,18 +107,25 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     }
 
     func scroll(direction: ScrollDirection, identifier: String?) async throws {
-        await MainActor.run {
-            let target: XCUIElement
-            if let id = identifier, let el = resolveElement(identifier: id) {
-                target = el
+        try await MainActor.run {
+            if let id = identifier {
+                guard let el = resolveElement(identifier: id) else {
+                    throw UIXCuteError.xcuiError(underlying: XCUIError.elementNotFound(identifier: id, label: nil))
+                }
+                switch direction {
+                case .up:    el.swipeUp()
+                case .down:  el.swipeDown()
+                case .left:  el.swipeLeft()
+                case .right: el.swipeRight()
+                }
             } else {
-                target = app.scrollViews.firstMatch
-            }
-            switch direction {
-            case .up:    target.swipeUp()
-            case .down:  target.swipeDown()
-            case .left:  target.swipeLeft()
-            case .right: target.swipeRight()
+                let target = app.scrollViews.firstMatch
+                switch direction {
+                case .up:    target.swipeUp()
+                case .down:  target.swipeDown()
+                case .left:  target.swipeLeft()
+                case .right: target.swipeRight()
+                }
             }
         }
     }
@@ -153,7 +171,15 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
             // Record whether an alert was present so tap() can guard its SpringBoard fallback.
             let activeAlert = activeSystemAlert()
             lastCaptureHadSystemAlert = activeAlert != nil
-            let mergedTree = appendingSystemAlertSection(to: tree, alert: activeAlert)
+            // Only merge the alert section into the tree when a tree is present. When tree is nil
+            // (e.g. .screenshotOnly), a vision model observes the alert in the screenshot;
+            // introducing a text block would break the no-text contract of that perception mode.
+            let mergedTree: String?
+            if let tree {
+                mergedTree = appendingSystemAlertSection(to: tree, alert: activeAlert)
+            } else {
+                mergedTree = nil
+            }
 
             return UIContext(accessibilityTree: mergedTree, screenshotBase64: screenshot)
         }
@@ -161,8 +187,8 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
 
     /// If `alert` is non-nil, returns `tree` with a clearly delimited
     /// `## System Alert (SpringBoard)` section appended (listing the alert's tappable buttons).
-    /// Returns `tree` unchanged when `alert` is nil. Builds a fresh string even when
-    /// `tree` is nil (e.g. `.screenshotOnly`) so the model still gets the button labels.
+    /// Returns `tree` unchanged when `alert` is nil. Returns `nil` when `tree` is `nil`
+    /// (callers must not invoke this when no tree is available).
     @MainActor
     private func appendingSystemAlertSection(to tree: String?, alert: XCUIElement?) -> String? {
         guard let alert else { return tree }
@@ -260,6 +286,21 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
         }
         // Type-only query
         return xcuiQuery(for: elementType)?.firstMatch ?? app.descendants(matching: .any).firstMatch
+    }
+
+    /// Progressive fuzzy label match: case-insensitive exact → case-insensitive substring.
+    /// Called after the primary `findElement` + `waitForExistence` path fails, so the happy
+    /// path pays no extra queries.
+    @MainActor
+    private func findElementFuzzyLabel(_ label: String, elementType: String?) -> XCUIElement? {
+        let base = xcuiQuery(for: elementType) ?? app.descendants(matching: .any)
+        // 1. Case-insensitive exact match
+        let exact = base.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
+        if exact.exists { return exact }
+        // 2. Case-insensitive substring (handles partial labels and ellipsis-truncated text)
+        let contains = base.matching(NSPredicate(format: "label CONTAINS[c] %@", label)).firstMatch
+        if contains.exists { return contains }
+        return nil
     }
 
     @MainActor

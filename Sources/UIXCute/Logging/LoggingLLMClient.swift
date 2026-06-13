@@ -62,19 +62,23 @@ public actor LoggingLLMClient: LLMClientProtocol {
         tools: [ToolDefinition],
         result: AgentTurnResult
     ) {
+        var responseDict: [String: Any] = [
+            "stopReason": stopReasonString(result.stopReason),
+            "content": result.content.map(messageContentToDict),
+            "toolCalls": result.toolCalls.map { tc -> [String: Any] in
+                ["id": tc.id, "name": tc.name, "input": tc.input]
+            }
+        ]
+        if let usage = result.tokenUsage {
+            responseDict["tokenUsage"] = ["inputTokens": usage.inputTokens, "outputTokens": usage.outputTokens]
+        }
         let record: [String: Any] = [
             "timestamp": iso8601(timestamp),
             "durationMs": durationMs,
             "system": system,
             "messages": messages.map(conversationMessageToDict),
             "tools": tools.map(toolDefinitionToDict),
-            "response": [
-                "stopReason": stopReasonString(result.stopReason),
-                "content": result.content.map(messageContentToDict),
-                "toolCalls": result.toolCalls.map { tc -> [String: Any] in
-                    ["id": tc.id, "name": tc.name, "input": tc.input]
-                }
-            ] as [String: Any]
+            "response": responseDict
         ]
         writeRecord(record)
     }

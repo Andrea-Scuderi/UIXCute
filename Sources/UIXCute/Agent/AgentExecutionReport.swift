@@ -22,4 +22,7 @@ public struct AgentExecutionReport: Sendable {
     public let steps: [ToolExecutionStep]
     public let outcome: Outcome
     public let duration: TimeInterval
+    /// Aggregate token counts across all converse turns in the run.
+    /// `nil` when no backend reported token usage.
+    public let totalTokenUsage: TokenUsage?
 }

@@ -111,10 +111,16 @@ public final class BedrockAgentClient: LLMClientProtocol {
         default:           stopReason = .other
         }
 
+        let tokenUsage = TokenUsage(
+            inputTokens: response.usage.inputTokens,
+            outputTokens: response.usage.outputTokens
+        )
+
         return AgentTurnResult(
             content: content,
             toolCalls: toolCalls,
-            stopReason: stopReason
+            stopReason: stopReason,
+            tokenUsage: tokenUsage
         )
     }
 

@@ -28,10 +28,12 @@ public struct ScrollTool: UITool {
     public init() {}
 
     public func execute(input: [String: Any], executor: any ActionExecutorProtocol) async throws -> ToolExecutionResult {
-        guard let dirStr = input["direction"] as? String,
-              let direction = ScrollDirection(rawValue: dirStr) else {
+        // Normalise to lowercase so "Down", "DOWN", etc. all work.
+        guard let rawDir = input["direction"] as? String,
+              let direction = ScrollDirection(rawValue: rawDir.lowercased()) else {
             throw UIXCuteError.malformedToolInput(tool: "scroll", detail: "'direction' must be one of: up, down, left, right")
         }
+        let dirStr = rawDir.lowercased()
 
         if let identifier = input["identifier"] as? String {
             try await executor.scroll(direction: direction, identifier: identifier)

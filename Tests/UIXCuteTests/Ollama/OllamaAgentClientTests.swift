@@ -319,6 +319,109 @@ struct OllamaAgentClientTests {
         }
     }
 
+    // MARK: Request options
+
+    @Test("Default options encode num_ctx=16384 and temperature=0")
+    func defaultOptionsEncodeCorrectly() async throws {
+        let client = makeClient()
+        respond(with: #"{"message":{"role":"assistant","content":"ok"},"done_reason":"stop"}"#)
+
+        _ = try await client.converse(system: "sys", messages: [], tools: [])
+
+        let data = try #require(MockURLProtocol.lastRequestBody)
+        let json = try #require(try? JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let options = try #require(json["options"] as? [String: Any])
+        #expect(options["num_ctx"] as? Int == 16384)
+        #expect(options["temperature"] as? Double == 0)
+        #expect(json["keep_alive"] as? String == "10m")
+        #expect(json["stream"] as? Bool == false)
+    }
+
+    @Test("Custom options are forwarded to the request body")
+    func customOptionsAreForwarded() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let customOptions = OllamaOptions(numCtx: 8192, temperature: 0.2, keepAlive: "5m")
+        let client = OllamaAgentClient(model: "llama3.2", options: customOptions, session: session)
+        respond(with: #"{"message":{"role":"assistant","content":"ok"},"done_reason":"stop"}"#)
+
+        _ = try await client.converse(system: "sys", messages: [], tools: [])
+
+        let data = try #require(MockURLProtocol.lastRequestBody)
+        let json = try #require(try? JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let options = try #require(json["options"] as? [String: Any])
+        #expect(options["num_ctx"] as? Int == 8192)
+        #expect(options["temperature"] as? Double == 0.2)
+        #expect(json["keep_alive"] as? String == "5m")
+    }
+
+    // MARK: Token usage
+
+    @Test("Response with token counts populates tokenUsage")
+    func tokenCountsPopulateTokenUsage() async throws {
+        let client = makeClient()
+        respond(with: #"{"message":{"role":"assistant","content":"ok"},"done_reason":"stop","prompt_eval_count":512,"eval_count":64}"#)
+
+        let result = try await client.converse(system: "sys", messages: [], tools: [])
+        let usage = try #require(result.tokenUsage)
+        #expect(usage.inputTokens == 512)
+        #expect(usage.outputTokens == 64)
+    }
+
+    @Test("Response without token counts leaves tokenUsage nil")
+    func missingTokenCountsLeaveTokenUsageNil() async throws {
+        let client = makeClient()
+        respond(with: #"{"message":{"role":"assistant","content":"ok"},"done_reason":"stop"}"#)
+
+        let result = try await client.converse(system: "sys", messages: [], tools: [])
+        #expect(result.tokenUsage == nil)
+    }
+
+    @Test("Partial token counts (only prompt_eval_count) leave tokenUsage nil")
+    func partialTokenCountsLeaveTokenUsageNil() async throws {
+        let client = makeClient()
+        respond(with: #"{"message":{"role":"assistant","content":"ok"},"done_reason":"stop","prompt_eval_count":128}"#)
+
+        let result = try await client.converse(system: "sys", messages: [], tools: [])
+        #expect(result.tokenUsage == nil)
+    }
+
+    @Test("AgentExecutionReport accumulates token usage across turns")
+    func executionReportAccumulatesTokenUsage() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let ollamaClient = OllamaAgentClient(model: "llama3.2", session: session)
+
+        final class Counter: @unchecked Sendable { var value = 0 }
+        let counter = Counter()
+        MockURLProtocol.requestHandler = { _ in
+            defer { counter.value += 1 }
+            let turnIndex = counter.value
+            let body: String
+            if turnIndex == 0 {
+                body = #"{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"tap","arguments":{"label":"OK"}}}]},"done_reason":"tool_calls","prompt_eval_count":300,"eval_count":20}"#
+            } else {
+                body = #"{"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"terminate","arguments":{"success":true,"reason":"done"}}}]},"done_reason":"tool_calls","prompt_eval_count":400,"eval_count":10}"#
+            }
+            let response = HTTPURLResponse(
+                url: URL(string: "http://localhost:11434/api/chat")!,
+                statusCode: 200, httpVersion: nil, headerFields: nil
+            )!
+            return (response, Data(body.utf8))
+        }
+
+        let executor = MockActionExecutor()
+        let configuration = UIXCuteConfiguration(maxSteps: 5)
+        let loop = AgentLoop(client: ollamaClient, executor: executor, configuration: configuration)
+
+        let report = try await loop.run(goal: "Tap OK")
+        let usage = try #require(report.totalTokenUsage)
+        #expect(usage.inputTokens == 700)
+        #expect(usage.outputTokens == 30)
+    }
+
     // MARK: Integration with AgentLoop
 
     @Test("AgentLoop with OllamaAgentClient terminates successfully")
@@ -342,5 +445,46 @@ struct OllamaAgentClientTests {
             return
         }
         #expect(report.steps.contains { $0.toolName == "terminate" })
+    }
+}
+
+// MARK: - JSONValue decoding
+
+@Suite struct JSONValueDecodingTests {
+    private func decode(_ json: String) throws -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+    }
+
+    @Test func integer1DecodesAsNumber() throws {
+        // Before the fix, `1` decoded as .bool(true) because Bool was tried first.
+        guard case .number(let v) = try decode("1") else {
+            Issue.record("Expected .number, got something else")
+            return
+        }
+        #expect(v == 1.0)
+    }
+
+    @Test func integer0DecodesAsNumber() throws {
+        guard case .number(let v) = try decode("0") else {
+            Issue.record("Expected .number, got something else")
+            return
+        }
+        #expect(v == 0.0)
+    }
+
+    @Test func trueLiteralDecodesAsBool() throws {
+        guard case .bool(let v) = try decode("true") else {
+            Issue.record("Expected .bool, got something else")
+            return
+        }
+        #expect(v == true)
+    }
+
+    @Test func falseLiteralDecodesAsBool() throws {
+        guard case .bool(let v) = try decode("false") else {
+            Issue.record("Expected .bool, got something else")
+            return
+        }
+        #expect(v == false)
     }
 }
