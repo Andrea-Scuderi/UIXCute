@@ -270,6 +270,7 @@ actor AgentLoop: AgentLoopProtocol {
 
             // Execute each tool call and collect results
             var toolResultContents: [MessageContent] = []
+            var turnHadRealAction = false
             for call in response.toolCalls {
                 let inputDesc = call.input.map { "\($0.key): \"\($0.value)\"" }.sorted().joined(separator: ", ")
                 log("[step \(steps)] ⚙ \(call.name)(\(inputDesc))")
@@ -305,14 +306,8 @@ actor AgentLoop: AgentLoopProtocol {
                         throw UIXCuteError.agentTerminatedWithFailure(reason: reason)
                     }
                 case .success(let contents):
-                    if lastToolCallWasFailure {
-                        consecutiveToolFailures += 1
-                        let limit = configuration.maxConsecutiveToolFailures
-                        if limit > 0 && consecutiveToolFailures >= limit {
-                            throw UIXCuteError.consecutiveToolFailuresExceeded(count: consecutiveToolFailures)
-                        }
-                    } else {
-                        consecutiveToolFailures = 0
+                    if !lastToolCallWasFailure {
+                        turnHadRealAction = true
                     }
                     // Repeated-action detection: warn when the model calls the same tool with the
                     // same input as the previous real (non-error) action. Only fires on genuine
@@ -333,6 +328,19 @@ actor AgentLoop: AgentLoopProtocol {
                         resultContents.append(contentsOf: await freshContextBlocks())
                     }
                     toolResultContents.append(.toolResult(id: call.id, content: resultContents, isError: false))
+                }
+            }
+
+            // Count consecutive failures once per LLM turn, not once per tool call in a batch.
+            // A turn where any tool call succeeded (real action) resets the counter; a turn where
+            // every call was an xcuiError increments it by one regardless of batch size.
+            if turnHadRealAction {
+                consecutiveToolFailures = 0
+            } else {
+                consecutiveToolFailures += 1
+                let limit = configuration.maxConsecutiveToolFailures
+                if limit > 0 && consecutiveToolFailures >= limit {
+                    throw UIXCuteError.consecutiveToolFailuresExceeded(count: consecutiveToolFailures)
                 }
             }
 

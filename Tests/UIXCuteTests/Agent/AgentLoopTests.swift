@@ -484,6 +484,37 @@ private func makeHistory(pairs: Int) -> [ConversationMessage] {
     }
 }
 
+@Test func agentLoop_multipleFailingCallsInOneTurn_countAsOneConsecutiveFailure() async throws {
+    // A single LLM response that returns N failing tool calls must consume only 1 slot of the
+    // consecutive-failure budget, not N. Without the fix, 2 failing calls in one response would
+    // exhaust a limit of 2 and throw before the model ever saw corrective feedback.
+    let executor = MockActionExecutor()
+    executor.tapError = UIXCuteError.xcuiError(underlying: FakeError(message: "not found"))
+    let client = MockBedrockAgentClient()
+    // Turn 1: two failing taps in one response → should count as 1 consecutive failure (limit=2).
+    // Turn 2: model self-corrects and terminates successfully.
+    client.responses = [
+        MockBedrockAgentClient.ScriptedResponse(
+            toolCalls: [
+                ToolCall(id: "t1", name: "tap", input: ["label": "X"]),
+                ToolCall(id: "t2", name: "tap", input: ["label": "Y"]),
+            ],
+            text: "",
+            stopReason: .toolUse
+        ),
+        .terminate(success: true, reason: "done"),
+    ]
+    let config = UIXCuteConfiguration(maxSteps: 10, totalTimeout: 30, maxConsecutiveToolFailures: 2)
+    let loop = AgentLoop(client: client, executor: executor, configuration: config)
+
+    // Must NOT throw: two failures in one batch == 1 consecutive failure turn, still under limit.
+    let report = try await loop.run(goal: "Tap X then Y")
+    guard case .success = report.outcome else {
+        Issue.record("Expected success, got \(report.outcome)")
+        return
+    }
+}
+
 @Test func agentLoop_autoCapturesContextAfterAction() async throws {
     let executor = MockActionExecutor()
     let client = MockBedrockAgentClient()
