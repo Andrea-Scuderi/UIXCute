@@ -20,6 +20,8 @@ final class MockActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     var waitForElementResult: Bool = true
     /// When non-nil, `tap` throws this error instead of succeeding.
     var tapError: Error?
+    /// When non-nil, `scroll` throws this error instead of succeeding.
+    var scrollError: Error?
     private var contextIndex = 0
 
     func tap(identifier: String?, label: String?, elementType: String?) async throws {
@@ -37,6 +39,7 @@ final class MockActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
 
     func scroll(direction: ScrollDirection, identifier: String?) async throws {
         recordedCalls.append(.init(kind: .scroll(direction, identifier: identifier)))
+        if let error = scrollError { throw error }
     }
 
     func waitForElement(identifier: String?, label: String?, timeout: TimeInterval) async throws -> Bool {

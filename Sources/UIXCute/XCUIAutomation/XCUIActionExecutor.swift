@@ -107,18 +107,25 @@ final class XCUIActionExecutor: ActionExecutorProtocol, @unchecked Sendable {
     }
 
     func scroll(direction: ScrollDirection, identifier: String?) async throws {
-        await MainActor.run {
-            let target: XCUIElement
-            if let id = identifier, let el = resolveElement(identifier: id) {
-                target = el
+        try await MainActor.run {
+            if let id = identifier {
+                guard let el = resolveElement(identifier: id) else {
+                    throw UIXCuteError.xcuiError(underlying: XCUIError.elementNotFound(identifier: id, label: nil))
+                }
+                switch direction {
+                case .up:    el.swipeUp()
+                case .down:  el.swipeDown()
+                case .left:  el.swipeLeft()
+                case .right: el.swipeRight()
+                }
             } else {
-                target = app.scrollViews.firstMatch
-            }
-            switch direction {
-            case .up:    target.swipeUp()
-            case .down:  target.swipeDown()
-            case .left:  target.swipeLeft()
-            case .right: target.swipeRight()
+                let target = app.scrollViews.firstMatch
+                switch direction {
+                case .up:    target.swipeUp()
+                case .down:  target.swipeDown()
+                case .left:  target.swipeLeft()
+                case .right: target.swipeRight()
+                }
             }
         }
     }

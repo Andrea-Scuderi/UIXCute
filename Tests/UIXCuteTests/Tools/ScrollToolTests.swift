@@ -36,3 +36,17 @@ import Testing
     _ = try await tool.execute(input: ["direction": "UP"], executor: executor)
     #expect(executor.recordedCalls == [.init(kind: .swipe(.up, identifier: nil))])
 }
+
+@Test func scrollTool_unknownIdentifier_propagatesXcuiError() async throws {
+    // When the executor throws xcuiError (element not found) for a named container,
+    // ScrollTool must propagate it so AgentLoop can convert it to a corrective message.
+    // Before the fix, XCUIActionExecutor silently fell back to app.scrollViews.firstMatch.
+    let tool = ScrollTool()
+    let executor = MockActionExecutor()
+    executor.scrollError = UIXCuteError.xcuiError(
+        underlying: XCUIError.elementNotFound(identifier: "nonexistentList", label: nil)
+    )
+    await #expect(throws: UIXCuteError.self) {
+        _ = try await tool.execute(input: ["direction": "down", "identifier": "nonexistentList"], executor: executor)
+    }
+}
