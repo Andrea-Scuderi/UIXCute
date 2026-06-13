@@ -60,6 +60,8 @@ actor AgentLoop: AgentLoopProtocol {
     /// Set by `executeToolCall` to signal whether the most recent call converted a `xcuiError`
     /// into a corrective tool result rather than performing a real action.
     private var lastToolCallWasFailure: Bool = false
+    /// Key of the last *real* (non-error) successful tool call, used for repeated-action detection.
+    private var lastSuccessfulCallKey: String? = nil
     private(set) var lastExecutionReport: AgentExecutionReport?
 
     init(
@@ -179,6 +181,7 @@ actor AgentLoop: AgentLoopProtocol {
         totalOutputTokens = 0
         consecutiveToolFailures = 0
         lastToolCallWasFailure = false
+        lastSuccessfulCallKey = nil
     }
 
     private func runLoop(goal: String) async throws -> AgentExecutionReport {
@@ -311,9 +314,21 @@ actor AgentLoop: AgentLoopProtocol {
                     } else {
                         consecutiveToolFailures = 0
                     }
+                    // Repeated-action detection: warn when the model calls the same tool with the
+                    // same input as the previous real (non-error) action. Only fires on genuine
+                    // successes — xcuiError corrective turns don't count.
+                    var resultContents = Array(contents)
+                    if !lastToolCallWasFailure {
+                        let key = callKey(call)
+                        if key == lastSuccessfulCallKey {
+                            resultContents.insert(.text(
+                                "You already performed this exact action — do not repeat it; move to the next part of the goal."
+                            ), at: 0)
+                        }
+                        lastSuccessfulCallKey = key
+                    }
                     // Auto-append fresh UI state so the model observes the post-action screen
                     // without spending a turn on `getContext`. `getContext` already includes it.
-                    var resultContents = contents
                     if call.name != GetContextTool.toolName {
                         resultContents.append(contentsOf: await freshContextBlocks())
                     }
@@ -322,6 +337,17 @@ actor AgentLoop: AgentLoopProtocol {
             }
 
             if !toolResultContents.isEmpty {
+                // Step-budget awareness: once ≥ 75% of maxSteps are consumed, warn the model so
+                // it wraps up rather than spinning until the hard limit kills the run.
+                let stepsRemaining = configuration.maxSteps - steps - 1
+                let budgetThreshold = max(1, configuration.maxSteps / 4)
+                if stepsRemaining <= budgetThreshold,
+                   case .toolResult(let bid, var bcontent, let berr) = toolResultContents[0] {
+                    bcontent.insert(.text(
+                        "Only \(stepsRemaining) step\(stepsRemaining == 1 ? "" : "s") remain — finish the goal or call terminate."
+                    ), at: 0)
+                    toolResultContents[0] = .toolResult(id: bid, content: bcontent, isError: berr)
+                }
                 history.append(ConversationMessage(role: .user, content: toolResultContents))
             }
 
@@ -362,6 +388,14 @@ actor AgentLoop: AgentLoopProtocol {
     private func historyDroppingStaleContext() -> [ConversationMessage] {
         let trimmed = droppingStaleAccessibilityTrees(from: droppingStaleScreenshots(from: history))
         return cappingHistory(trimmed, maxMessagePairs: configuration.maxHistoryMessagePairs)
+    }
+
+    /// Returns a stable string key for a tool call used by repeated-action detection.
+    private func callKey(_ call: ToolCall) -> String {
+        let pairs = call.input.sorted { $0.key < $1.key }
+            .map { "\($0.key)=\(String(describing: $0.value))" }
+            .joined(separator: ",")
+        return "\(call.name)|\(pairs)"
     }
 
     private func executeToolCall(_ call: ToolCall) async throws -> ToolExecutionResult {

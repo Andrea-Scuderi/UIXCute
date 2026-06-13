@@ -31,12 +31,15 @@ final class MockBedrockAgentClient: LLMClientProtocol, @unchecked Sendable {
     var responses: [ScriptedResponse] = []
     private var index = 0
     var callCount: Int { index }
+    /// Messages received by each successive `converse` call, in order.
+    var capturedMessages: [[ConversationMessage]] = []
 
     func converse(
         system: String,
         messages: [ConversationMessage],
         tools: [ToolDefinition]
     ) async throws -> AgentTurnResult {
+        capturedMessages.append(messages)
         guard index < responses.count else {
             throw UIXCuteError.maxStepsExceeded(steps: responses.count)
         }

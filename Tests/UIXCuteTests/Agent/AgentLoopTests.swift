@@ -208,6 +208,119 @@ private struct FakeError: Error, LocalizedError {
 
 // MARK: - AgentLoop integration test
 
+// MARK: - Repeated-action detection
+
+@Test func agentLoop_repeatedAction_warnsModel() async throws {
+    let executor = MockActionExecutor()
+    let client = MockBedrockAgentClient()
+    // Model taps "Login" twice with identical inputs, then terminates.
+    client.responses = [
+        .toolUse(id: "t1", name: "tap", input: ["label": "Login"]),
+        .toolUse(id: "t2", name: "tap", input: ["label": "Login"]),
+        .terminate(success: true, reason: "done"),
+    ]
+    let config = UIXCuteConfiguration(maxSteps: 10, totalTimeout: 30)
+    let loop = AgentLoop(client: client, executor: executor, configuration: config)
+    try await loop.run(goal: "Tap login")
+
+    // The 3rd converse call receives history that includes the second tap's tool result.
+    // That tool result must contain the repetition warning as its first content block.
+    let thirdCallMessages = client.capturedMessages[2]
+    // Last message is the user message with tool results from the second tap.
+    let lastMessage = thirdCallMessages.last
+    guard case .toolResult(_, let content, _) = lastMessage?.content[0] else {
+        Issue.record("Expected toolResult in last user message")
+        return
+    }
+    guard case .text(let warning) = content[0] else {
+        Issue.record("Expected text block as first content in toolResult")
+        return
+    }
+    #expect(warning.contains("already performed this exact action"))
+}
+
+@Test func agentLoop_differentActions_noRepetitionWarning() async throws {
+    let executor = MockActionExecutor()
+    let client = MockBedrockAgentClient()
+    // Model taps two different elements — no warning should appear.
+    client.responses = [
+        .toolUse(id: "t1", name: "tap", input: ["label": "Login"]),
+        .toolUse(id: "t2", name: "tap", input: ["label": "Home"]),
+        .terminate(success: true, reason: "done"),
+    ]
+    let config = UIXCuteConfiguration(maxSteps: 10, totalTimeout: 30)
+    let loop = AgentLoop(client: client, executor: executor, configuration: config)
+    try await loop.run(goal: "Tap login then home")
+
+    let thirdCallMessages = client.capturedMessages[2]
+    let lastMessage = thirdCallMessages.last
+    guard case .toolResult(_, let content, _) = lastMessage?.content[0] else {
+        Issue.record("Expected toolResult")
+        return
+    }
+    // First content block must NOT be the repetition warning.
+    if case .text(let t) = content[0] {
+        #expect(!t.contains("already performed this exact action"))
+    }
+}
+
+// MARK: - Step-budget awareness
+
+@Test func agentLoop_nearStepLimit_injectsBudgetWarning() async throws {
+    let executor = MockActionExecutor()
+    let client = MockBedrockAgentClient()
+    // maxSteps=4 → budgetThreshold = max(1, 4/4) = 1
+    // step 0 → stepsRemaining = 4-0-1 = 3 (no warning)
+    // step 1 → stepsRemaining = 4-1-1 = 2 (no warning)
+    // step 2 → stepsRemaining = 4-2-1 = 1 ≤ 1 (warning fires for tap C's tool result)
+    client.responses = [
+        .toolUse(id: "t1", name: "tap", input: ["label": "A"]),
+        .toolUse(id: "t2", name: "tap", input: ["label": "B"]),
+        .toolUse(id: "t3", name: "tap", input: ["label": "C"]),
+        .terminate(success: true, reason: "done"),
+    ]
+    let config = UIXCuteConfiguration(maxSteps: 4, totalTimeout: 30)
+    let loop = AgentLoop(client: client, executor: executor, configuration: config)
+    try await loop.run(goal: "Tap A B C then done")
+
+    // 4th converse call (index 3) receives the tool result for tap C with the budget warning.
+    let fourthCallMessages = client.capturedMessages[3]
+    let lastMsg = fourthCallMessages.last
+    guard case .toolResult(_, let content, _) = lastMsg?.content[0] else {
+        Issue.record("Expected toolResult in last user message of 4th call")
+        return
+    }
+    guard case .text(let warning) = content[0] else {
+        Issue.record("Expected text block as first content in toolResult")
+        return
+    }
+    #expect(warning.contains("steps remain") || warning.contains("step remain"))
+}
+
+@Test func agentLoop_wellBeforeStepLimit_noBudgetWarning() async throws {
+    let executor = MockActionExecutor()
+    let client = MockBedrockAgentClient()
+    // maxSteps=20, only 1 tap used → well within budget, no warning.
+    client.responses = [
+        .toolUse(id: "t1", name: "tap", input: ["label": "A"]),
+        .terminate(success: true, reason: "done"),
+    ]
+    let config = UIXCuteConfiguration(maxSteps: 20, totalTimeout: 30)
+    let loop = AgentLoop(client: client, executor: executor, configuration: config)
+    try await loop.run(goal: "Tap A")
+
+    let secondCallMessages = client.capturedMessages[1]
+    let lastMsg = secondCallMessages.last
+    guard case .toolResult(_, let content, _) = lastMsg?.content[0] else {
+        Issue.record("Expected toolResult")
+        return
+    }
+    // No budget warning at index 0.
+    if case .text(let t) = content[0] {
+        #expect(!t.contains("steps remain"))
+    }
+}
+
 // MARK: - cappingHistory tests
 
 @Test func cappingHistory_nilLimit_returnsUnchanged() {
