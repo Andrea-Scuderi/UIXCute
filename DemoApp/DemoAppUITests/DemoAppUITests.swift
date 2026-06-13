@@ -99,8 +99,10 @@ final class DemoAppUITests: XCTestCase {
         let app = launchedApp()
         let agent = UIXCuteAgent(app: app, configuration: defaultConfig, backend: backend)
         try await step(agent, #"Log in with email "user@example.com" and password "password123""#)
-        try await step(agent, "Tap on Wireless Headphones and add it to the cart, then go back")
-        try await step(agent, "Tap on Bluetooth Speaker and add it to the cart, then go back")
+        try await step(agent, "Tap on Wireless Headphones and add it to the cart, then go back",
+                       expecting: "The Products screen is visible")
+        try await step(agent, "Tap on Bluetooth Speaker and add it to the cart, then go back",
+                       expecting: "The Products screen is visible")
         try await step(agent, "Navigate to the Cart tab")
         try await assert(agent, "The cart shows Wireless Headphones and Bluetooth Speaker with a correct total")
     }

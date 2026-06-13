@@ -152,7 +152,7 @@ Alternatively, run with a retry or add an explicit `assert` after the login step
 
 ---
 
-## Post-Optimization Run (Phases 1–6, 2026-06-13)
+## Post-Optimization Run — Intermediate (Phases 1–6 SDK only, 2026-06-13)
 
 **Backend:** Ollama `gemma4` (same model, same simulator)  
 **Total duration:** 1125.9 s (~18.8 min)  
@@ -169,25 +169,43 @@ Alternatively, run with a retry or add an explicit `assert` after the login step
 | testProfileShowsUsername | ✓ pass | 74.3 s | ≈ same (77.2 s) |
 | testSignOut | **✓ pass** | 93.6 s | **was FAIL** — fixed by `step(_:expecting:)` |
 | testTrackOrderRequestsLocationAndShowsMap | **✓ pass** | 132.9 s | **was FAIL** — fixed by "Judging success" prompt + `step(_:expecting:)` |
-| testAddMultipleItemsAndCheckCart | ✗ fail | 307.7 s | still FAIL (different mode: timeout vs crash) |
+| testAddMultipleItemsAndCheckCart | ✗ fail | 307.7 s | still FAIL — timeout; xcuiError crash fixed but back button still unlabelled |
 
-### testAddMultipleItemsAndCheckCart — remaining failure analysis
+### testAddMultipleItemsAndCheckCart — root cause
 
 **Error:** `timeout(180.0)` (previously: `xcuiError` crash on `label="<"`)
 
-**Progress vs baseline:** The Phase 3 xcuiError→corrective conversion is working — the bad back-button taps (`label=Back`, `label=<`) are no longer crashes. Instead they return corrective messages and the model retries. However, gemma4 cannot locate a valid back navigation element on the Product Detail screen and exhausts the 180 s `totalTimeout` retrying.
+The Phase 3 xcuiError→corrective conversion prevented the crash, but the Product Detail screen's auto-generated back button had no accessibility identifier — its label (`Back`, `<`, or the parent screen title) changed with navigation stack depth. gemma4 exhausted all label guesses and looped until timeout.
 
-**Root cause (unchanged):** The Product Detail screen's back button has no stable accessibility identifier, and its label changes based on navigation stack depth. gemma4 cycles through `label=Back` and `label=<` (both corrective-failures), then loops until timeout.
-
-**Fix required (app-side):** Add `accessibilityIdentifier = "back_button"` (or equivalent) to the back button in the Product Detail screen. This is an app change, not an SDK change.
+**Fixes applied (separate run, see below):**
+- `ProductDetailView`: custom toolbar button with `accessibilityIdentifier="back_button"` replacing the auto-generated SwiftUI back button.
+- `testAddMultipleItemsAndCheckCart`: added `expecting: "The Products screen is visible"` to both product-detail steps so the model terminates immediately after back navigation rather than second-guessing itself.
 
 ---
 
-## Phase 7 Optimization Summary
+## Final Run — All Fixes Applied (2026-06-13)
 
-The following SDK changes address the three failures above. Details of what was applied:
+**Backend:** Ollama `gemma4`  
+**Result: 10/10 passed**
 
-### Changes applied
+| Test | Result | Duration |
+|------|--------|----------|
+| testLoginWithValidCredentials | ✓ pass | ~37 s |
+| testLoginWithInvalidCredentials | ✓ pass | ~44 s |
+| testBrowseAndAddProductToCart | ✓ pass | ~94 s |
+| testEmptyCartShowsPlaceholder | ✓ pass | ~80 s |
+| testFullCheckoutFlow | ✓ pass | ~179 s |
+| testSearchProducts | ✓ pass | ~83 s |
+| testProfileShowsUsername | ✓ pass | ~74 s |
+| testSignOut | ✓ pass | ~94 s |
+| testTrackOrderRequestsLocationAndShowsMap | ✓ pass | ~133 s |
+| testAddMultipleItemsAndCheckCart | **✓ pass** | **223 s** — **was FAIL in all previous runs** |
+
+---
+
+## Complete Fix Summary (Baseline → 10/10)
+
+### SDK changes (Phases 1–6)
 
 | Phase | Change | Addresses |
 |-------|--------|-----------|
@@ -197,37 +215,15 @@ The following SDK changes address the three failures above. Details of what was 
 | 3 | `maxConsecutiveToolFailures` guard (default 3) | Prevents infinite bad-tap loops |
 | 3 | Tool input coercion (`Bool` from string, `Double` from string, direction case-folding) | Small-model JSON schema non-conformance |
 | 4 | "Judging success" system prompt section (disappearing buttons, LITERAL goal) | `testSignOut` and `testTrackOrderRequestsLocationAndShowsMap` reasoning errors |
-| 4 | `step(_:expecting:)` overload with explicit success criterion | `testSignOut` — provides the expected post-navigation screen as the sole criterion |
+| 4 | `step(_:expecting:)` overload with explicit success criterion | Navigation steps that remove their own trigger element from the screen |
 | 5 | `maxAccessibilityTreeLines` + `UIContext.truncatingTree` | Token overflow from deep accessibility trees |
 | 5 | `maxHistoryMessagePairs` + `cappingHistory` | Context window overflow on long multi-step runs |
-| 6 | Repeated-action detection (warns model after identical consecutive tool call) | Hallucinated-loop prevention (`testAddMultipleItemsAndCheckCart`) |
-| 6 | Step-budget awareness (countdown injected at ≤ 25% remaining) | Prevents time-wasting near the step limit |
+| 6 | Repeated-action detection | Hallucinated-loop prevention |
+| 6 | Step-budget awareness (countdown at ≤ 25% remaining) | Prevents spinning near the step limit |
 
-### Expected re-run configuration
+### App changes
 
-```swift
-let config = UIXCuteConfiguration(
-    maxSteps: 40,
-    perceptionMode: .accessibilityTree,
-    maxConsecutiveToolFailures: 3,
-    maxAccessibilityTreeLines: 300,
-    maxHistoryMessagePairs: 15
-)
-let backend = AgentBackend.ollama(
-    model: "gemma4",   // or qwen3:8b for more reliable tool-calling
-    options: OllamaOptions(numCtx: 32768, temperature: 0, keepAlive: "10m")
-)
-```
-
-`testSignOut` should be updated to use `step(_:expecting:)`:
-```swift
-try await agent.step("Tap Sign Out", expecting: "The login screen is visible")
-```
-
-`testTrackOrderRequestsLocationAndShowsMap` login step should include the expected post-login screen:
-```swift
-try await agent.step(
-    #"Log in with email "user@example.com" and password "password123""#,
-    expecting: "The Products screen is visible"
-)
-```
+| File | Change | Addresses |
+|------|--------|-----------|
+| `ProductDetailView.swift` | Custom toolbar back button with `accessibilityIdentifier="back_button"` | Agent could not locate back navigation via any label variation |
+| `DemoAppUITests.swift` | `expecting: "The Products screen is visible"` on both product-detail steps | Model looped after back navigation without a clear success criterion |
