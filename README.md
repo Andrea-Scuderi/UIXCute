@@ -201,10 +201,12 @@ let config = UIXCuteConfiguration(
 let agent = UIXCuteAgent(
     app: app,
     configuration: config,
-    backend: .bedrock(config: BedrockConfig(
-        modelId: "us.anthropic.claude-sonnet-4-6-v1:0",
-        region: "eu-west-1"
-    ))
+    backend: .bedrock(
+        config: BedrockConfig(
+            modelId: "us.anthropic.claude-sonnet-4-6-v1:0",
+            region: "us-est-1"
+        )
+    )
 )
 ```
 
