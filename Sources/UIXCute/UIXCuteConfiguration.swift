@@ -1,10 +1,6 @@
 import Foundation
 
 public struct UIXCuteConfiguration: Sendable {
-    /// Bedrock model ID override. `nil` defers to the `BEDROCK_MODEL_ID` environment variable.
-    public var modelId: String?
-    /// AWS region override. `nil` defers to the `AWS_REGION` environment variable.
-    public var region: String?
     /// Maximum number of LLM↔tool round-trips before the agent gives up.
     public var maxSteps: Int
     /// Per-action timeout passed to `waitForElement` and XCUI interactions.
@@ -50,8 +46,6 @@ public struct UIXCuteConfiguration: Sendable {
     public var logFileURL: URL?
 
     public init(
-        modelId: String? = nil,
-        region: String? = nil,
         maxSteps: Int = 40,
         stepTimeout: TimeInterval = 15,
         totalTimeout: TimeInterval = 180,
@@ -64,8 +58,6 @@ public struct UIXCuteConfiguration: Sendable {
         enableLogging: Bool = false,
         logFileURL: URL? = nil
     ) {
-        self.modelId = modelId
-        self.region = region
         self.maxSteps = maxSteps
         self.stepTimeout = stepTimeout
         self.totalTimeout = totalTimeout

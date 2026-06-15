@@ -191,18 +191,26 @@ See `DemoApp/DemoAppUITests/DemoAppUITests.swift` for a complete implementation 
 
 ```swift
 let config = UIXCuteConfiguration(
-    modelId: "us.anthropic.claude-sonnet-4-6-v1:0",          // override model
-    region: "eu-west-1",                                      // override AWS region
     maxSteps: 60,                                             // max agent loop iterations
     stepTimeout: 10,                                          // seconds per XCUI action
     totalTimeout: 300,                                        // total wall-clock budget
     perceptionMode: .screenshotAndAccessibilityTree           // highest fidelity
 )
 
-let agent = UIXCuteAgent(app: app, configuration: config)
+// Bedrock with an explicit model and region
+let agent = UIXCuteAgent(
+    app: app,
+    configuration: config,
+    backend: .bedrock(
+        config: BedrockConfig(
+            modelId: "us.anthropic.claude-sonnet-4-6-v1:0",
+            region: "us-est-1"
+        )
+    )
+)
 ```
 
-The Bedrock model is resolved in this order: `UIXCuteConfiguration.modelId` → `BEDROCK_MODEL_ID` environment variable → `us.anthropic.claude-haiku-4-5-20251001-v1:0`. See [Bedrock setup](docs/bedrock-setup.md#model-selection) for recommended model IDs. For local inference, pass a `.ollama` backend — see [Ollama setup](docs/ollama-setup.md).
+The Bedrock model and region are resolved inside `BedrockConfig.init`: explicit argument → environment variable (`BEDROCK_MODEL_ID` / `AWS_REGION`) → built-in default. See [Bedrock setup](docs/bedrock-setup.md#model-selection) for recommended model IDs. For local inference, pass a `.ollama` backend — see [Ollama setup](docs/ollama-setup.md).
 
 #### Perception modes
 

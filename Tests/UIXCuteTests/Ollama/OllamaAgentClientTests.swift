@@ -51,7 +51,7 @@ private func makeClient(model: String = "llama3.2") -> OllamaAgentClient {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [MockURLProtocol.self]
     let session = URLSession(configuration: config)
-    return OllamaAgentClient(model: model, session: session)
+    return OllamaAgentClient(config: OllamaConfig(model: model), session: session)
 }
 
 private func respond(with body: String, statusCode: Int = 200) {
@@ -342,8 +342,8 @@ struct OllamaAgentClientTests {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
         let session = URLSession(configuration: config)
-        let customOptions = OllamaOptions(numCtx: 8192, temperature: 0.2, keepAlive: "5m")
-        let client = OllamaAgentClient(model: "llama3.2", options: customOptions, session: session)
+        let customOptions = OllamaConfig(model: "llama3.2", numCtx: 8192, temperature: 0.2, keepAlive: "5m")
+        let client = OllamaAgentClient(config: customOptions, session: session)
         respond(with: #"{"message":{"role":"assistant","content":"ok"},"done_reason":"stop"}"#)
 
         _ = try await client.converse(system: "sys", messages: [], tools: [])
@@ -392,7 +392,7 @@ struct OllamaAgentClientTests {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
         let session = URLSession(configuration: config)
-        let ollamaClient = OllamaAgentClient(model: "llama3.2", session: session)
+        let ollamaClient = OllamaAgentClient(config: OllamaConfig(model: "llama3.2"), session: session)
 
         final class Counter: @unchecked Sendable { var value = 0 }
         let counter = Counter()
@@ -429,7 +429,7 @@ struct OllamaAgentClientTests {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
         let session = URLSession(configuration: config)
-        let ollamaClient = OllamaAgentClient(model: "llama3.2", session: session)
+        let ollamaClient = OllamaAgentClient(config: OllamaConfig(model: "llama3.2"), session: session)
 
         respond(with: """
         {"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"terminate","arguments":{"success":true,"reason":"done"}}}]},"done_reason":"tool_calls"}

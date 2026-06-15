@@ -36,9 +36,9 @@ final class DemoAppUITests: XCTestCase {
     // For text-only models (qwen3:8b, llama3.2) set perceptionMode: .accessibilityTree in
     // defaultConfig and UIXCuteConfiguration.maxAccessibilityTreeLines to ~300 to stay
     // within the model's context window. See docs/SmallModelOptimizationPlan.md for details.
-    let backend = AgentBackend.bedrock
-    //  let backend = AgentBackend.ollama(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "gemma4")   // vision-capable
-    //  let backend = AgentBackend.ollama(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "qwen3:8b", options: OllamaOptions(numCtx: 32768, temperature: 0))
+    let backend = AgentBackend.bedrock()
+    //  let backend = AgentBackend.ollama(config: OllamaConfig(model: "gemma4"))   // vision-capable
+    //  let backend = AgentBackend.ollama(config: OllamaConfig(model: "qwen3:8b", numCtx: 32768, temperature: 0))
 
     override func setUpWithError() throws {
         continueAfterFailure = false

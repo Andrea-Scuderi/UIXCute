@@ -22,7 +22,7 @@ import os
 ///
 /// **Selecting a backend** — use a local Ollama model instead of Bedrock:
 /// ```swift
-/// let agent = UIXCuteAgent(app: app, backend: .ollama(model: "llama3.2"))
+/// let agent = UIXCuteAgent(app: app, backend: .ollama(config: OllamaConfig(model: "llama3.2")))
 /// ```
 ///
 /// **Reading the execution report** — inspect every tool the agent invoked:
@@ -44,16 +44,16 @@ public actor UIXCuteAgent {
     /// Create an agent for the given application using the default Bedrock backend.
     /// - Parameters:
     ///   - app: The `XCUIApplication` under test.
-    ///   - configuration: Tuning parameters (model ID, timeouts, perception mode). Defaults to `.default`.
+    ///   - configuration: Tuning parameters (timeouts, perception mode). Defaults to `.default`.
     public init(app: XCUIApplication, configuration: UIXCuteConfiguration = .default) {
-        self.init(app: app, configuration: configuration, backend: .bedrock)
+        self.init(app: app, configuration: configuration, backend: .bedrock())
     }
 
     /// Create an agent for the given application with an explicit backend selection.
     /// - Parameters:
     ///   - app: The `XCUIApplication` under test.
     ///   - configuration: Tuning parameters (timeouts, perception mode). Defaults to `.default`.
-    ///   - backend: The LLM backend to use. Use `.ollama(model:)` for a local model.
+    ///   - backend: The LLM backend to use. Use `.ollama(config:)` for a local model.
     public init(app: XCUIApplication, configuration: UIXCuteConfiguration = .default, backend: AgentBackend) {
         let executor = XCUIActionExecutor(
             app: app,
@@ -63,10 +63,10 @@ public actor UIXCuteAgent {
         )
         let client: any LLMClientProtocol
         switch backend {
-        case .bedrock:
-            client = BedrockAgentClient(modelId: configuration.modelId, region: configuration.region)
-        case .ollama(let baseURL, let model, let options):
-            client = OllamaAgentClient(baseURL: baseURL, model: model, options: options)
+        case .bedrock(let config):
+            client = BedrockAgentClient(config: config)
+        case .ollama(let config):
+            client = OllamaAgentClient(config: config)
         }
         let effectiveClient: any LLMClientProtocol
         if let url = configuration.logFileURL {
