@@ -6,19 +6,17 @@ import Foundation
     let config = UIXCuteConfiguration.default
     #expect(config.maxSteps == 40)
     #expect(config.perceptionMode == .accessibilityTree)
-    #expect(config.region == nil)
 }
 
 @Test func configurationIsOverridable() {
     let config = UIXCuteConfiguration(
-        region: "eu-west-1",
         maxSteps: 10,
         stepTimeout: 5,
         totalTimeout: 60,
         perceptionMode: .screenshotAndAccessibilityTree
     )
     #expect(config.maxSteps == 10)
-    #expect(config.region == "eu-west-1")
+    #expect(config.perceptionMode == .screenshotAndAccessibilityTree)
 }
 
 @Test func screenshotFallback_configurationRoundtrip() {

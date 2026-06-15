@@ -1,21 +1,14 @@
 import Foundation
 
 public final class OllamaAgentClient: LLMClientProtocol {
-    private let baseURL: URL
-    private let model: String
-    private let options: OllamaOptions
+    private let config: OllamaConfig
     private let session: URLSession
+    private let options: OllamaRequestOptions
 
-    public init(
-        baseURL: URL = URL(string: "http://127.0.0.1:11434")!,
-        model: String,
-        options: OllamaOptions = OllamaOptions(),
-        session: URLSession = .shared
-    ) {
-        self.baseURL = baseURL
-        self.model = model
-        self.options = options
+    public init(config: OllamaConfig, session: URLSession = .shared) {
+        self.config = config
         self.session = session
+        self.options = OllamaRequestOptions(numCtx: config.numCtx, temperature: config.temperature)
     }
 
     public func converse(
@@ -23,18 +16,18 @@ public final class OllamaAgentClient: LLMClientProtocol {
         messages: [ConversationMessage],
         tools: [ToolDefinition]
     ) async throws -> AgentTurnResult {
-        let url = baseURL.appendingPathComponent("api/chat")
+        let url = config.baseURL.appendingPathComponent("api/chat")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
         let body = OllamaChatRequest(
-            model: model,
+            model: config.model,
             messages: ollamaMessages(system: system, messages: messages),
             tools: tools.map(OllamaTool.init),
             stream: false,
-            options: OllamaRequestOptions(numCtx: options.numCtx, temperature: options.temperature),
-            keepAlive: options.keepAlive
+            options: options,
+            keepAlive: config.keepAlive
         )
         request.httpBody = try JSONEncoder().encode(body)
 
@@ -47,7 +40,7 @@ public final class OllamaAgentClient: LLMClientProtocol {
             // versions return HTTP 200 with {"error": "model X does not support tools"} instead
             // of a 4xx, so the check must happen regardless of status code.
             if bodyString.contains("does not support tools") {
-                throw UIXCuteError.llmError(underlying: OllamaClientError.toolsNotSupported(model: model))
+                throw UIXCuteError.llmError(underlying: OllamaClientError.toolsNotSupported(model: config.model))
             }
 
             guard (200..<300).contains(statusCode) else {

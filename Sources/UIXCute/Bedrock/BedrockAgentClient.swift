@@ -10,14 +10,11 @@ public final class BedrockAgentClient: LLMClientProtocol {
     private let awsClient: AWSClient
     private let modelId: String
 
-    public init(modelId: String? = nil, region: String?) {
-        let resolvedRegion = region
-            ?? ProcessInfo.processInfo.environment["AWS_REGION"]
-            ?? "us-east-1"
-        let awsRegion = Region(rawValue: resolvedRegion)
+    public init(config: BedrockConfig = BedrockConfig()) {
         let resolvedApiKey = ProcessInfo.processInfo.environment["BEDROCK_API_KEY"]
         let client: AWSClient
-        if let key = resolvedApiKey {
+        if let key = resolvedApiKey,
+            !key.isEmpty {
             client = AWSClient(
                 credentialProvider: .empty,
                 retryPolicy: .exponential(),
@@ -29,10 +26,12 @@ public final class BedrockAgentClient: LLMClientProtocol {
             client = AWSClient(credentialProvider: .default)
         }
         self.awsClient = client
-        self.bedrock = BedrockRuntime(client: client, region: awsRegion)
-        self.modelId = modelId
-            ?? ProcessInfo.processInfo.environment["BEDROCK_MODEL_ID"]
-            ?? "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+        self.bedrock = BedrockRuntime(
+            client: client,
+            region: Region(rawValue: config.region),
+            endpoint: config.endpoint
+        )
+        self.modelId = config.modelId
     }
 
     deinit {

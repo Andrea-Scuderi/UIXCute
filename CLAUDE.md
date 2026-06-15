@@ -20,7 +20,7 @@ UIXCute is a Swift Package SDK that enables **agentic UI testing** in Xcode. A n
 ```
 Sources/UIXCute/
 ├── Agent/
-│   ├── AgentBackend.swift           # public enum: .bedrock | .ollama(baseURL:model:options:)
+│   ├── AgentBackend.swift           # public enum: .bedrock(config:) | .ollama(config:); BedrockConfig; OllamaConfig
 │   ├── AgentExecutionReport.swift   # ToolExecutionStep + AgentExecutionReport — QE audit trail
 │   ├── AgentLoop.swift              # actor — agentic loop, XCTest-free; conforms to AgentLoopProtocol
 │   ├── AgentLoopProtocol.swift      # actor protocol: run/step/assert + lastExecutionReport
@@ -60,7 +60,7 @@ Sources/UIXCute/
 │   └── XCUIActionExecutor.swift       # XCTest-only — implements ActionExecutorProtocol
 ├── PerceptionMode.swift             # enum: accessibilityTree / screenshotOnly / …
 ├── UIXCute.swift                    # re-exports, public API surface
-├── UIXCuteConfiguration.swift       # value type: modelId, timeouts, perceptionMode
+├── UIXCuteConfiguration.swift       # value type: timeouts, perceptionMode (backend config moved to BedrockConfig/OllamaConfig)
 └── UIXCuteError.swift               # public error enum
 
 Tests/UIXCuteTests/
@@ -103,28 +103,38 @@ The test folder mirrors the source folder so each production file has an obvious
 `UIXCuteAgent` accepts an optional `backend:` parameter:
 
 ```swift
-// Default — AWS Bedrock (unchanged from previous API)
+// Default — AWS Bedrock
 let agent = UIXCuteAgent(app: app)
 let agent = UIXCuteAgent(app: app, configuration: config)
 
-// Local Ollama — text model (default options)
-let agent = UIXCuteAgent(app: app, backend: .ollama(model: "llama3.2"))
+// Bedrock with explicit model and region
+let agent = UIXCuteAgent(app: app, backend: .bedrock(config: BedrockConfig(
+    modelId: "us.anthropic.claude-sonnet-4-6",
+    region: "eu-west-1"
+)))
 
-// Local Ollama — small model with tuned options
-let agent = UIXCuteAgent(app: app, backend: .ollama(
+// Local Ollama — text model (default config)
+let agent = UIXCuteAgent(app: app, backend: .ollama(config: OllamaConfig(model: "llama3.2")))
+
+// Local Ollama — small model with tuned config
+let agent = UIXCuteAgent(app: app, backend: .ollama(config: OllamaConfig(
     model: "qwen3:8b",
-    options: OllamaOptions(numCtx: 32768, temperature: 0, keepAlive: "10m")
-))
+    numCtx: 32768,
+    temperature: 0,
+    keepAlive: "10m"
+)))
 ```
 
 `AgentBackend` cases:
-- `.bedrock` — uses `UIXCuteConfiguration.modelId` / `.region`, falling back to `BEDROCK_MODEL_ID` / `AWS_REGION` env vars
-- `.ollama(baseURL:model:options:)` — default `baseURL` is `http://127.0.0.1:11434` (explicit IPv4 avoids macOS IPv6-first resolution); `options` defaults to `OllamaOptions()` (see below)
+- `.bedrock(config:)` — `BedrockConfig` resolves `modelId` and `region` at init time: explicit value → env var (`BEDROCK_MODEL_ID` / `AWS_REGION`) → built-in default. `BedrockConfig()` with no arguments uses env vars or defaults.
+- `.ollama(config:)` — `OllamaConfig` holds all connection and inference settings. `model` is required; `baseURL` defaults to `http://127.0.0.1:11434` (explicit IPv4 avoids macOS IPv6-first resolution).
 
-**`OllamaOptions`** — controls Ollama inference parameters sent in every `/api/chat` request:
+**`OllamaConfig`** — all Ollama settings in one struct:
 
 | Field | Default | Purpose |
 |---|---|---|
+| `model` | *(required)* | Model tag, e.g. `"llama3.2"` or `"qwen3:8b"`. |
+| `baseURL` | `http://127.0.0.1:11434` | Ollama server URL. |
 | `numCtx` | `16384` | Context window size. Set to match the model's actual context window. Silent truncation occurs if the conversation exceeds this. |
 | `temperature` | `0` | Sampling temperature. `0` = deterministic (greedy), best for tool-calling tasks. |
 | `keepAlive` | `"10m"` | How long Ollama keeps the model loaded between requests. Prevents cold-start latency between steps. |
@@ -365,9 +375,11 @@ Soto conversion extensions (`toBedrockMessage`, `toContentBlock`, `anyToAWSDoc`)
 | `BEDROCK_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model ID for inference |
 | `BEDROCK_API_KEY` | *(unset)* | Sets `Authorization: Bearer <key>` via `.empty` credential provider + header middleware; also enables `retryPolicy: .exponential()` |
 
-**Region resolution order:** `UIXCuteConfiguration.region` → `AWS_REGION` env var → `"us-east-1"`.
+**Region resolution order (inside `BedrockConfig.init`):** explicit `region` argument → `AWS_REGION` env var → `"us-east-1"`.
 
-**Model resolution order:** `UIXCuteConfiguration.modelId` (passed through `UIXCuteAgent`) → `BEDROCK_MODEL_ID` env var → `"us.anthropic.claude-haiku-4-5-20251001-v1:0"`. `BedrockAgentClient.init` also accepts `modelId: String?` and `region: String?` directly when used outside `UIXCuteAgent`.
+**Model resolution order (inside `BedrockConfig.init`):** explicit `modelId` argument → `BEDROCK_MODEL_ID` env var → `"us.anthropic.claude-haiku-4-5-20251001-v1:0"`.
+
+Both values are resolved eagerly at `BedrockConfig` construction time and stored as non-optional `String` properties. `BedrockAgentClient.init(config:)` uses them directly without further env-var lookups.
 
 ### Ollama setup
 
@@ -399,14 +411,12 @@ let config = UIXCuteConfiguration(
 let agent = UIXCuteAgent(
     app: app,
     configuration: config,
-    backend: .ollama(
+    backend: .ollama(config: OllamaConfig(
         model: "qwen3:8b",
-        options: OllamaOptions(
-            numCtx: 32768,    // match or exceed the model's advertised context window
-            temperature: 0,   // deterministic output — critical for tool-calling reliability
-            keepAlive: "10m"  // keep model loaded across steps to avoid cold-start latency
-        )
-    )
+        numCtx: 32768,    // match or exceed the model's advertised context window
+        temperature: 0,   // deterministic output — critical for tool-calling reliability
+        keepAlive: "10m"  // keep model loaded across steps to avoid cold-start latency
+    ))
 )
 ```
 
@@ -417,8 +427,8 @@ let agent = UIXCuteAgent(
 | `perceptionMode: .accessibilityTree` | Small text-only models ignore screenshots; sending them inflates tokens and adds latency |
 | `maxAccessibilityTreeLines: 300` | Deep trees (~500+ lines) eat the context window before the model sees tool results |
 | `maxHistoryMessagePairs: 15` | Long conversations push early context out of the `num_ctx` window, causing silent truncation by Ollama |
-| `OllamaOptions.numCtx` | Must be set explicitly — Ollama's default (often 2048) silently truncates long conversations |
-| `OllamaOptions.temperature: 0` | Greedy sampling makes tool-call argument formatting consistent; non-zero temp causes JSON/schema drift |
+| `OllamaConfig.numCtx` | Must be set explicitly — Ollama's default (often 2048) silently truncates long conversations |
+| `OllamaConfig.temperature: 0` | Greedy sampling makes tool-call argument formatting consistent; non-zero temp causes JSON/schema drift |
 | `maxConsecutiveToolFailures: 3` | Prevents the model from looping on a hallucinated element until `maxSteps` kills the run |
 
 **Use `step(_:expecting:)` for navigation steps:** when a button navigates away and therefore disappears from the next screen, small models may misread this as failure. Provide the expected post-action state explicitly:

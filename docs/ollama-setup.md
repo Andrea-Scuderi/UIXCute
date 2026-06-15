@@ -57,7 +57,7 @@ class LoginUITests: XCTestCase {
         app.launch()
 
         // Text-only model — accessibility tree only
-        let agent = UIXCuteAgent(app: app, backend: .ollama(model: "llama3.2"))
+        let agent = UIXCuteAgent(app: app, backend: .ollama(config: OllamaConfig(model: "llama3.2")))
         try await agent.run(goal: "Log in with email user@example.com and password secret123")
     }
 }
@@ -69,7 +69,7 @@ let config = UIXCuteConfiguration(perceptionMode: .screenshotFallback)
 let agent = UIXCuteAgent(
     app: app,
     configuration: config,
-    backend: .ollama(model: "qwen2.5vl")
+    backend: .ollama(config: OllamaConfig(model: "qwen2.5vl"))
 )
 ```
 
@@ -78,10 +78,10 @@ The default `baseURL` is `http://127.0.0.1:11434`. Use an explicit IPv4 address 
 ```swift
 let agent = UIXCuteAgent(
     app: app,
-    backend: .ollama(
-        baseURL: URL(string: "http://192.168.1.10:11434")!,
-        model: "llama3.2"
-    )
+    backend: .ollama(config: OllamaConfig(
+        model: "llama3.2",
+        baseURL: URL(string: "http://192.168.1.10:11434")!
+    ))
 )
 ```
 
